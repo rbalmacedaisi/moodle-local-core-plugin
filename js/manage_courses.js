@@ -570,7 +570,13 @@ function ($, ModalFactory, ModalEvents) {
                     '<div style="background:#f0fff4;border:1px solid #b7dfbd;border-radius:10px;padding:16px 18px;">' +
                     '<div style="font-weight:700;color:#155724;font-size:15px;margin-bottom:12px;">' +
                     '✓ Clase cerrada correctamente</div>' +
-                    '<div style="display:flex;flex-wrap:wrap;gap:8px;">' + cardHtml + '</div></div>';
+                    '<div style="display:flex;flex-wrap:wrap;gap:8px;">' + cardHtml + '</div>' +
+                    (r.data.gradelock === false
+                        ? '<div style="margin-top:10px;font-size:12.5px;color:#856404;background:#fff3cd;' +
+                          'border-radius:6px;padding:8px 10px;">⚠ La clase se cerró, pero el libro de ' +
+                          'calificaciones no se pudo bloquear. Avise a soporte.</div>'
+                        : '') +
+                    '</div>';
             } else {
                 resultHtml =
                     '<div style="background:#fff5f5;border:1px solid #f5c6cb;border-radius:10px;padding:16px 18px;">' +

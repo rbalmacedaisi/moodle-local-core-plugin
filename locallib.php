@@ -9893,24 +9893,75 @@ function is_class_closed($classId) {
 /**
  * Toggle the lock status of the grade category associated with a class.
  *
+ * Locking covers the category total AND every activity in it, so nobody can change
+ * a grade of a closed class; reopening the class unlocks all of it again.
+ *
+ * Moodle refuses to lock an item whose final grades are not computed yet
+ * (needsupdate=1) and says so only through the return value, which this function
+ * used to ignore: classes in a course with a pending gradebook recalculation were
+ * closed with their gradebook open. The course is now regraded first and the
+ * result is checked.
+ *
  * @param int $classId The class ID.
  * @param bool $locked True to lock, false to unlock.
- * @return void
+ * @return bool true when the category and all its items ended in the requested state
+ *              (also true when the class has no grade category: nothing to lock).
  */
 function toggle_class_grade_lock($classId, $locked) {
     global $DB;
-    
+
     $class = $DB->get_record('gmk_class', ['id' => $classId]);
     if (!$class || empty($class->gradecategoryid)) {
-        return;
+        return true;
     }
 
     require_once($GLOBALS['CFG']->libdir . '/gradelib.php');
-    
+
     $grade_category = \grade_category::fetch(['id' => $class->gradecategoryid, 'courseid' => $class->corecourseid]);
-    if ($grade_category) {
-        $grade_category->set_locked($locked);
+    if (!$grade_category) {
+        return true;
     }
+
+    if ($locked && $DB->record_exists_select('grade_items', 'courseid = ? AND needsupdate = 1',
+            [(int)$class->corecourseid])) {
+        try {
+            // grade_regrade_final_grades() returns early when the course total is not
+            // flagged, leaving a flagged activity (seen with attendance items) stuck.
+            $courseitem = \grade_item::fetch_course_item((int)$class->corecourseid);
+            if ($courseitem && !$courseitem->needsupdate) {
+                $courseitem->force_regrading();
+            }
+            grade_regrade_final_grades((int)$class->corecourseid);
+        } catch (\Throwable $e) {
+            gmk_log("toggle_class_grade_lock: regrade of course {$class->corecourseid} failed: " . $e->getMessage());
+        }
+    }
+
+    // The category item plus every child item. Item level only, no cascade to the
+    // individual grades: an item carries a grade row for every user enrolled in the
+    // course (not only this class), so cascading meant hundreds of thousands of
+    // writes, and a locked item already makes all its grades read-only
+    // (grade_grade::is_locked() checks the item).
+    $grade_category->load_grade_item();
+    $items = \grade_item::fetch_all(['categoryid' => $grade_category->id]) ?: [];
+    $items[] = $grade_category->grade_item;
+    foreach ($items as $gi) {
+        if ((bool)$gi->locked !== (bool)$locked) {
+            $gi->set_locked($locked, false, true);
+        }
+    }
+
+    // Verify: Moodle can refuse silently (see above).
+    $catitem = $DB->get_record('grade_items',
+        ['iteminstance' => $grade_category->id, 'itemtype' => 'category'], 'id, locked');
+    $wrong = $DB->count_records_select('grade_items',
+        'categoryid = ? AND ' . ($locked ? 'locked = 0' : 'locked > 0'), [$grade_category->id]);
+    $ok = $catitem && ($locked ? (int)$catitem->locked > 0 : (int)$catitem->locked === 0) && $wrong === 0;
+    if (!$ok) {
+        gmk_log("toggle_class_grade_lock: class $classId could not be " . ($locked ? 'locked' : 'unlocked')
+            . " ($wrong items left in the other state)");
+    }
+    return $ok;
 }
 
 /**
@@ -11022,7 +11073,7 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
     }
 
     // ── 7. Post-commit: lock grade category (non-critical, outside transaction) ─
-    toggle_class_grade_lock($classId, true);
+    $gradelock = toggle_class_grade_lock($classId, true);
 
     // ── 8. Post-commit: send revalidation messages (non-reversible, outside transaction) ─
     foreach ($revalidList as $stu) {
@@ -11034,7 +11085,8 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
         }
     }
 
-    return ['ok' => true, 'error' => null, 'summary' => $summary, 'empty' => empty($students)];
+    return ['ok' => true, 'error' => null, 'summary' => $summary, 'empty' => empty($students),
+            'gradelock' => $gradelock];
 }
 
 /**
