@@ -487,7 +487,7 @@ Vue.component('grades-grid', {
                 title: s.revalidationsInfoBannerTitle
                     || 'Información sobre la selección de estudiantes para reválida',
                 intro: s.revalidationsInfoBannerIntro
-                    || 'Los estudiantes de esta lista están marcados para reválida porque su <strong>nota final está entre 60.0 y 70.9</strong> y <strong>no tienen horas prácticas</strong>. Antes de programar la sesión, verifique que:',
+                    || 'Los estudiantes de esta lista están marcados para reválida porque su <strong>nota final está entre 60.0 y 70.9</strong>. Antes de programar la sesión, verifique que:',
                 weightsItem: s.revalidationsInfoBannerWeightsItem
                     || 'Las <strong>ponderaciones del libro de calificaciones sumen 100%</strong> (actualmente: <strong>{pct}%</strong>).',
                 weightsWarning: s.revalidationsInfoBannerWeightsWarning
@@ -965,7 +965,7 @@ Vue.component('grades-grid', {
         },
         revalidTooltip(student) {
             const a = student.activities_graded;
-            let tip = 'Elegible a reválida (nota en [60.0, 70.9], sin horas prácticas)';
+            let tip = 'Elegible a reválida (nota en [60.0, 70.9])';
             if (a && typeof a.total === 'number' && a.total > 0) {
                 const graded = a.total - a.missing;
                 tip += ' — actividades calificadas: ' + graded + ' / ' + a.total

@@ -4207,7 +4207,7 @@ try {
                 $student_row['practicalhours'] = (int)$rv_ph;
 
                 // Eligibility is based ONLY on the institutional rule
-                // (grade in [60, 70.9] + no practical hours). The frontend
+                // (grade in [60, 70.9], any subject). The frontend
                 // shows an info banner reminding the teacher to verify the
                 // weights (must sum to 100%) and ensure every activity was
                 // submitted and graded before scheduling. We still expose

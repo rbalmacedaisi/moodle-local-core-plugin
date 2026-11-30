@@ -137,8 +137,8 @@ class get_eligible_students_for_extemporaneous extends external_api {
             $practical = (int)($r->practicalhours ?? 0);
 
             // Eligibility for the director's wizard is the same institutional
-            // rule as for the teacher: final grade in [60, 70.9] and no
-            // practical hours. We do NOT block on missing activities here —
+            // rule as for the teacher: final grade in [60, 70.9], in any
+            // subject (practical hours no longer exclude it). We do NOT block on missing activities here —
             // the director sees an info hint (activities_graded counter)
             // and is expected to verify completeness before submitting.
             $gradeablecols = \local_grupomakro_core\local\revalida_manager::get_gradeable_columns_for_class($classid);
@@ -159,9 +159,6 @@ class get_eligible_students_for_extemporaneous extends external_api {
                 $reasons[] = 'nota superior a 70.9';
             } elseif ((float)$finalGrade < 60.0) {
                 $reasons[] = 'nota inferior a 60.0';
-            }
-            if ($practical > 0) {
-                $reasons[] = 'tiene horas prácticas';
             }
             // Append a soft hint (NOT a hard reject) when not every activity
             // is graded, so the director can double-check completeness before

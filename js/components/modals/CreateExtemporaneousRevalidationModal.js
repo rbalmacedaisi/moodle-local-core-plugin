@@ -121,7 +121,7 @@ Vue.component('create-extemp-revalidation-modal', {
                             <div v-if="selectedStudent">
                                 <v-alert type="success" dense text class="mb-3">
                                     <strong>{{ selectedStudent.fullname }}</strong>
-                                    cumple los criterios de elegibilidad (nota final {{ selectedStudent.final_grade }}, sin horas prácticas).
+                                    cumple los criterios de elegibilidad (nota final {{ selectedStudent.final_grade }}).
                                 </v-alert>
                             </div>
                             <v-textarea

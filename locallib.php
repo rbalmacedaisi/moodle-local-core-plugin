@@ -10648,11 +10648,13 @@ function gmk_get_class_close_pending(int $classId): array {
  *
  * @return int  COURSE_APPROVED | COURSE_FAILED | COURSE_PENDING_REVALID
  */
-function gmk_classify_student_grade(float $grade, int $practicalHours): int {
+function gmk_classify_student_grade(float $grade, int $practicalHours = 0): int {
     if ($grade > 70.9) {
         return COURSE_APPROVED;
     }
-    if ($practicalHours === 0 && $grade >= 60.0 && $grade <= 70.9) {
+    // Any subject with a final grade of 60.0-70.9 goes to revalidation; practical
+    // hours no longer exclude it (rule changed 2026-11-30, ISI-AI 5.0 hour load).
+    if ($grade >= 60.0 && $grade <= 70.9) {
         return COURSE_PENDING_REVALID;
     }
     return COURSE_FAILED;

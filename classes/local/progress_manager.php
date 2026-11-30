@@ -266,12 +266,11 @@ class local_grupomakro_progress_manager
         foreach ($studentPensumProgress as $studentCourse) {
             if ($studentCourse->progress >= 75 && $studentCourse->grade > 70.9) {
                 $studentCourse->status = COURSE_APPROVED;
-            } else if ($studentCourse->progress >= 75 && $studentCourse->practicalhours == 0 && $studentCourse->grade >= 60 && $studentCourse->grade <= 70.9) {
+            } else if ($studentCourse->progress >= 75 && $studentCourse->grade >= 60 && $studentCourse->grade <= 70.9) {
+                // Revalidation applies to every subject, with or without practical hours.
                 $studentCourse->status = COURSE_PENDING_REVALID;
                 self::send_revalidation_message($studentCourse->courseid, $studentCourse->userid, $studentCourse->id);
-            } else if ($studentCourse->progress >= 75 && $studentCourse->practicalhours == 0 && $studentCourse->grade <= 60) {
-                $studentCourse->status = COURSE_FAILED;
-            } else if ($studentCourse->progress >= 75 && $studentCourse->practicalhours > 0 && $studentCourse->grade <= 70.9) {
+            } else if ($studentCourse->progress >= 75 && $studentCourse->grade < 60) {
                 $studentCourse->status = COURSE_FAILED;
             } else if ($studentCourse->progress < 75) {
                 $studentCourse->status = COURSE_FAILED;

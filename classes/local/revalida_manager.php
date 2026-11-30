@@ -55,16 +55,17 @@ class revalida_manager {
     const WINDOW_TOLERANCE_SECS = 86400;
 
     /**
-     * Whether a student is eligible to take a revalidation, using the existing
-     * institutional rule: theoretical subject (no practical hours) and final
-     * grade in the 60.0–70.9 window.
+     * Whether a student is eligible to take a revalidation: final grade in the
+     * 60.0–70.9 window, in any subject. Since 2026-11-30 (ISI-AI 5.0 hour load,
+     * every subject has practical hours) the old "theoretical subjects only"
+     * condition no longer applies; $practicalhours is kept for compatibility.
      *
      * @param float $grade
-     * @param int   $practicalhours
+     * @param int   $practicalhours Ignored.
      * @return bool
      */
-    public static function is_eligible(float $grade, int $practicalhours): bool {
-        return $practicalhours === 0 && $grade >= 60.0 && $grade <= self::PASS_THRESHOLD;
+    public static function is_eligible(float $grade, int $practicalhours = 0): bool {
+        return $grade >= 60.0 && $grade <= self::PASS_THRESHOLD;
     }
 
     /**
@@ -499,8 +500,8 @@ class revalida_manager {
             return [
                 'ok' => false,
                 'error' => sprintf(
-                    'El estudiante no cumple los requisitos de elegibilidad (nota final: %.2f, horas prácticas: %d). Se requiere nota entre 60.0 y 70.9 sin horas prácticas.',
-                    (float)$grade, (int)($progre->practicalhours ?? 0)
+                    'El estudiante no cumple los requisitos de elegibilidad (nota final: %.2f). Se requiere nota entre 60.0 y 70.9.',
+                    (float)$grade
                 ),
                 'record' => null,
             ];

@@ -123,7 +123,7 @@ class get_classes_for_search extends external_api {
                     // Exact eligibility requires gmk_get_student_class_grade (weight recompute) which
                     // is too expensive for this picker — fallback to the stored grade is good enough
                     // for a list view; the wizard revalidates via the create WS.
-                    if ($practical === 0 && $grade !== null && $grade >= 60.0 && $grade <= 70.9) {
+                    if ($grade !== null && \local_grupomakro_core\local\revalida_manager::is_eligible($grade, $practical)) {
                         $eligible++;
                     }
                 }
