@@ -48,7 +48,7 @@ $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/Gradebo
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/modals/grademodal.js?v=20261022001'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/modals/attendancemodal.js?v=20251231049'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/PendingGradingView.js?v=20261001057'), true);
-$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/QuickGrader.js?v=20261001057'), true);
+$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/QuickGrader.js?v=20261130001'), true);
 // Calificacion grupal (introducida en 20261001057, mejorada en 20261001080)
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/ActivityGroupsPanel.js?v=20261001088'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/GroupGradeConfirmModal.js?v=20261001057'), true);

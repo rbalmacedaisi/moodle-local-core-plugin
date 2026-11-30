@@ -4,7 +4,7 @@ const QuickGrader = {
         allTasks: { type: Array, required: true }
     },
     template: `
-        <v-dialog v-model="visible" fullscreen hide-overlay transition="dialog-bottom-transition">
+        <v-dialog ref="dialog" v-model="visible" fullscreen hide-overlay content-class="quick-grader-dialog" transition="dialog-bottom-transition">
             <v-card class="d-flex flex-column h-100 grey lighten-5">
                 <!-- Toolbar -->
                 <v-toolbar dark color="primary" dense class="quick-grader-toolbar">
@@ -400,14 +400,29 @@ const QuickGrader = {
     created() {
         this.injectStyles();
     },
+    mounted() {
+        this.tagDialogContent();
+    },
     methods: {
+        // Marca el contenedor propio del dialogo para que la regla de z-index no
+        // afecte a las demas ventanas del dashboard.
+        tagDialogContent() {
+            this.$nextTick(() => {
+                const dlg = this.$refs.dialog;
+                const content = dlg && dlg.$refs && dlg.$refs.content;
+                if (content && content.classList) content.classList.add('quick-grader-content');
+            });
+        },
         injectStyles() {
             const styleId = 'quick-grader-styles';
             if (document.getElementById(styleId)) return;
             const style = document.createElement('style');
             style.id = styleId;
             style.textContent = `
-                .v-dialog--fullscreen {
+                /* Solo para el calificador: una regla global sobre todas las ventanas
+                   dejaba el velo gris encima de los dialogos anidados (p. ej. Nuevo item
+                   manual del gestor de calificaciones) y no se podia usar. */
+                .quick-grader-dialog.v-dialog--fullscreen {
                     z-index: 99999 !important;
                     margin-top: 0px !important;
                 }
@@ -416,7 +431,7 @@ const QuickGrader = {
                     position: sticky !important;
                     top: 0 !important;
                 }
-                .v-dialog__content {
+                .v-dialog__content.quick-grader-content {
                     z-index: 99998 !important;
                 }
                 .preview-panel {
