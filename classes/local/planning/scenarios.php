@@ -517,6 +517,16 @@ class scenarios {
                         if ($cm && (string)$cm->idnumber !== '') {
                             $DB->set_field('course_modules', 'idnumber', \core_text::substr($newname, 0, 100), ['id' => $cm->id]);
                         }
+                        // La restricción "disponible desde" de la sala debe moverse con la apertura:
+                        // si se queda en la fecha vieja, los alumnos no pueden entrar a la sesión
+                        // nueva (2026-12-01: clase 9989 movida de viernes a martes quedó bloqueada).
+                        if ($cm) {
+                            $avail = $DB->get_field('course_modules', 'availability', ['id' => $cm->id]);
+                            $newavail = self::availability_date_to((string)$avail, $ns - $before);
+                            if ($newavail !== null) {
+                                $DB->set_field('course_modules', 'availability', $newavail, ['id' => $cm->id]);
+                            }
+                        }
                         if (strpos((string)$as->description, 'bbbModule:' . $oldname) !== false) {
                             $DB->set_field('attendance_sessions', 'description', str_replace('bbbModule:' . $oldname, 'bbbModule:' . $newname, $as->description), ['id' => $as->id]);
                         }
@@ -632,6 +642,28 @@ class scenarios {
      *
      * @return array [{type: estudiantes|docente|aula, msg}]
      */
+    /**
+     * Devuelve la availability JSON con cada condición de fecha "desde" (>=) movida a $ts,
+     * o null si no tiene condición de fecha o ya está en $ts.
+     */
+    public static function availability_date_to(string $json, int $ts) {
+        if ($json === '' || strpos($json, '"date"') === false) {
+            return null;
+        }
+        $a = json_decode($json);
+        if (!$a || empty($a->c) || !is_array($a->c)) {
+            return null;
+        }
+        $changed = false;
+        foreach ($a->c as $c) {
+            if (($c->type ?? '') === 'date' && ($c->d ?? '') === '>=' && (int)$c->t !== $ts) {
+                $c->t = $ts;
+                $changed = true;
+            }
+        }
+        return $changed ? json_encode($a) : null;
+    }
+
     public static function edit_conflicts($classid, array $teacherids, $classdays, $inittime, $endtime, $roomid, $initdate, $enddate) {
         global $DB;
         $k = $DB->get_record('gmk_class', ['id' => (int)$classid]);
