@@ -9965,6 +9965,95 @@ function toggle_class_grade_lock($classId, $locked) {
 }
 
 /**
+ * Close (or reopen) the quizzes of a class together with the class.
+ *
+ * Locking the gradebook (toggle_class_grade_lock) is what keeps students from
+ * handing in assignments once a class is closed: mod_assign refuses a submission
+ * when the student's grade is locked. mod_quiz does not look at the gradebook, so
+ * a quiz with no closing date, or one that closes later, still accepted attempts
+ * after the class was closed. On close, every quiz of the class (and every user or
+ * group override) that is still open gets its closing time set to now; the original
+ * values are kept in the plugin config so reopening the class puts them back.
+ *
+ * @param int  $classId
+ * @param bool $closed true when the class is being closed, false when reopened.
+ * @return int Number of quizzes changed.
+ */
+function gmk_set_class_quizzes_closed(int $classId, bool $closed): int {
+    global $DB, $CFG;
+    $class = $DB->get_record('gmk_class', ['id' => $classId], 'id, gradecategoryid, corecourseid');
+    if (!$class || empty($class->gradecategoryid)) {
+        return 0;
+    }
+    $quizids = $DB->get_fieldset_sql(
+        "SELECT gi.iteminstance FROM {grade_items} gi
+          WHERE gi.categoryid = ? AND gi.itemtype = 'mod' AND gi.itemmodule = 'quiz'",
+        [(int)$class->gradecategoryid]);
+    if (!$quizids) {
+        return 0;
+    }
+    require_once($CFG->dirroot . '/mod/quiz/lib.php');
+    $saved = json_decode((string)get_config('local_grupomakro_core', 'quiz_timeclose_before_close'), true);
+    $saved = is_array($saved) ? $saved : [];
+    $now = time();
+    $changed = 0;
+    foreach ($quizids as $qid) {
+        $qid = (int)$qid;
+        $quiz = $DB->get_record('quiz', ['id' => $qid], 'id, timeclose');
+        if (!$quiz) {
+            continue;
+        }
+        $touched = false;
+        if ($closed) {
+            // Keep the first original seen: a second close must not overwrite it with "now".
+            $entry = $saved[$qid] ?? ['timeclose' => (int)$quiz->timeclose, 'overrides' => []];
+            if ((int)$quiz->timeclose === 0 || (int)$quiz->timeclose > $now) {
+                $DB->set_field('quiz', 'timeclose', $now, ['id' => $qid]);
+                $touched = true;
+            }
+            foreach ($DB->get_records_select('quiz_overrides', 'quiz = ? AND timeclose > ?',
+                    [$qid, $now], '', 'id, timeclose') as $ov) {
+                if (!array_key_exists((string)$ov->id, $entry['overrides'])) {
+                    $entry['overrides'][(string)$ov->id] = (int)$ov->timeclose;
+                }
+                $DB->set_field('quiz_overrides', 'timeclose', $now, ['id' => $ov->id]);
+                $touched = true;
+            }
+            if ($touched) {
+                $saved[$qid] = $entry;
+            }
+        } else {
+            if (!isset($saved[$qid])) {
+                continue;
+            }
+            $entry = $saved[$qid];
+            $DB->set_field('quiz', 'timeclose', (int)$entry['timeclose'], ['id' => $qid]);
+            foreach ((array)$entry['overrides'] as $oid => $tc) {
+                if ($DB->record_exists('quiz_overrides', ['id' => (int)$oid])) {
+                    $DB->set_field('quiz_overrides', 'timeclose', (int)$tc, ['id' => (int)$oid]);
+                }
+            }
+            unset($saved[$qid]);
+            $touched = true;
+        }
+        if ($touched) {
+            $changed++;
+            try {
+                quiz_update_events($DB->get_record('quiz', ['id' => $qid]));
+            } catch (\Throwable $e) {
+                gmk_log("gmk_set_class_quizzes_closed: calendar events of quiz $qid not updated: " . $e->getMessage());
+            }
+        }
+    }
+    set_config('quiz_timeclose_before_close', json_encode($saved), 'local_grupomakro_core');
+    if ($changed) {
+        rebuild_course_cache((int)$class->corecourseid, true);
+        gmk_log("gmk_set_class_quizzes_closed: class $classId " . ($closed ? 'closed' : 'reopened') . " $changed quiz(zes)");
+    }
+    return $changed;
+}
+
+/**
  * Counts past attendance sessions where at least one student in the group has no log entry.
  * More accurate than automarkcompleted < 2, which produces false positives for manual attendance.
  */
@@ -11096,6 +11185,12 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
 
     // ── 7. Post-commit: lock grade category (non-critical, outside transaction) ─
     $gradelock = toggle_class_grade_lock($classId, true);
+    // Quizzes do not honour the gradebook lock: close them with the class.
+    try {
+        gmk_set_class_quizzes_closed($classId, true);
+    } catch (\Throwable $e) {
+        gmk_log('WARN close quizzes of class ' . $classId . ': ' . $e->getMessage());
+    }
 
     // ── 8. Post-commit: send revalidation messages (non-reversible, outside transaction) ─
     foreach ($revalidList as $stu) {

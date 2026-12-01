@@ -43,6 +43,7 @@ class close_expired_schedules extends scheduled_task {
         if ($count === 0) {
             mtrace("No expired schedules found to close.");
             self::save_blocked([]);
+            $this->seal_closed_classes();
             mtrace('Task completed.');
             return;
         }
@@ -85,9 +86,42 @@ class close_expired_schedules extends scheduled_task {
 
         self::save_blocked($blocked);
         $notified = $this->notify_teachers($blocked);
+        $this->seal_closed_classes();
         mtrace("Finished. closed=$closed skipped=$skipped errors=$failed of $count."
             . " blocked_by_ungraded=" . count($blocked) . " teachers_notified=$notified.");
         mtrace('Task completed.');
+    }
+
+    /**
+     * A closed class must not take work any more. The close locks the gradebook
+     * (which stops assignment submissions) and closes the quizzes, but the lock can
+     * fail (Moodle refuses to lock an item that still needs a regrade) and older
+     * closes did not touch quizzes. Every run re-applies both to any closed class
+     * that is still open to submissions.
+     */
+    protected function seal_closed_classes(): void {
+        global $DB;
+        $unlocked = $DB->get_fieldset_sql(
+            "SELECT DISTINCT c.id FROM {gmk_class} c
+               JOIN {grade_items} gi ON gi.categoryid = c.gradecategoryid
+              WHERE c.closed = 1 AND c.gradecategoryid > 0 AND gi.locked = 0");
+        foreach ($unlocked as $cid) {
+            $ok = toggle_class_grade_lock((int)$cid, true);
+            mtrace("  closed class $cid: gradebook re-locked " . ($ok ? 'OK' : 'FAILED'));
+        }
+        $openquiz = $DB->get_fieldset_sql(
+            "SELECT DISTINCT c.id FROM {gmk_class} c
+               JOIN {grade_items} gi ON gi.categoryid = c.gradecategoryid
+                                    AND gi.itemtype = 'mod' AND gi.itemmodule = 'quiz'
+               JOIN {quiz} q ON q.id = gi.iteminstance
+              WHERE c.closed = 1 AND c.gradecategoryid > 0
+                AND (q.timeclose = 0 OR q.timeclose > :now1
+                     OR EXISTS (SELECT 1 FROM {quiz_overrides} o WHERE o.quiz = q.id AND o.timeclose > :now2))",
+            ['now1' => time(), 'now2' => time()]);
+        foreach ($openquiz as $cid) {
+            $n = gmk_set_class_quizzes_closed((int)$cid, true);
+            mtrace("  closed class $cid: $n quiz(zes) closed");
+        }
     }
 
     /**

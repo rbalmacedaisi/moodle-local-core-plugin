@@ -75,6 +75,12 @@ class toggle_class_status extends external_api {
 
         // Unlock the grade category so professors can edit grades again.
         toggle_class_grade_lock($class->id, false);
+        // Put back the closing dates the quizzes had before the class was closed.
+        try {
+            gmk_set_class_quizzes_closed((int)$class->id, false);
+        } catch (\Throwable $e) {
+            gmk_log('WARN reopen quizzes of class ' . $class->id . ': ' . $e->getMessage());
+        }
 
         // Optionally revert academic statuses so students appear as CURSANDO again.
         if ($params['revert_states']) {
