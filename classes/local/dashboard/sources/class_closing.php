@@ -61,11 +61,16 @@ class class_closing extends source {
                                        WHERE c.closed = 0 AND c.enddate > 0 AND c.enddate < :lim
                                     ORDER BY c.enddate ASC",
             ['lim' => $now - self::GRACE_DAYS * DAYSECS], 0, self::MAX_ROWS);
+        // Classes the nightly close left open because of work handed in without a grade.
+        $blocked = \local_grupomakro_core\task\close_expired_schedules::get_blocked();
         $out = [];
         foreach ($rows as $r) {
             $teacher = trim((string)$r->firstname . ' ' . (string)$r->lastname);
+            $why = !empty($blocked[(int)$r->id]['submissions'])
+                ? ' · ' . (int)$blocked[(int)$r->id]['submissions'] . ' entrega(s) sin calificar'
+                : '';
             $out[] = $this->item('class.closing', 'CLASE-' . $r->id, format_string($r->name),
-                'Terminó el ' . self::date((int)$r->enddate) . ($teacher !== '' ? ' · ' . $teacher : ''),
+                'Terminó el ' . self::date((int)$r->enddate) . ($teacher !== '' ? ' · ' . $teacher : '') . $why,
                 (int)$r->enddate + self::GRACE_DAYS * DAYSECS, 0, 0, $this->url());
         }
         return $out;

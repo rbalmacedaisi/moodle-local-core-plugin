@@ -10878,6 +10878,26 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
                 'error' => "Las ponderaciones suman {$wsum}% — deben sumar exactamente 100%."];
     }
 
+    // ── 1b. Block: work handed in that still has no grade ────────────────────
+    // A missing grade counts as 0 at close, which is right for work the student
+    // never handed in, but not for work they did hand in and nobody graded: that
+    // 0 would be the teacher's omission, not the student's. So no close path (the
+    // button, the period close or the expired-class task) may close a class while
+    // a student has a submission, a resubmission or a quiz attempt waiting for a
+    // grade. Checked before anything is written (attendance auto-mark included).
+    $closePending = gmk_get_class_close_pending($classId);
+    $blockedSubs = 0;
+    foreach ($closePending['students'] as $ps) {
+        $blockedSubs += (int)$ps['action_needed'];
+    }
+    if ($blockedSubs > 0) {
+        return ['ok' => false, 'pending_grading' => true,
+                'pending_students' => (int)$closePending['action_needed'],
+                'pending_submissions' => $blockedSubs,
+                'error' => "No se puede cerrar: {$closePending['action_needed']} estudiante(s) tienen "
+                    . "{$blockedSubs} entrega(s) sin calificar. El docente debe calificarlas antes del cierre."];
+    }
+
     // ── 2. Auto-mark unrecorded attendance sessions as absent before close ───
     // Only sessions that were actually started (lasttaken > 0) and ended
     // without a log for a given student are marked absent (setunmarked status),

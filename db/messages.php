@@ -133,6 +133,16 @@ $messageproviders = [
     ],
     // Weekly nudge to the teacher when a class gradebook doesn't total 100%
     // past week 3. Sent by task\warn_incomplete_gradebook_weights.
+    // Sent by the expired-class close task to the teachers of a class it could
+    // not close because a student has work handed in without a grade.
+    'class_close_blocked' => [
+        'capability' => '',
+        'defaults' => array(
+            'popup' => MESSAGE_PERMITTED + MESSAGE_DEFAULT_LOGGEDIN + MESSAGE_DEFAULT_LOGGEDOFF,
+            'email' => MESSAGE_PERMITTED + MESSAGE_DEFAULT_LOGGEDIN + MESSAGE_DEFAULT_LOGGEDOFF,
+            'airnotifier' => MESSAGE_PERMITTED + MESSAGE_DEFAULT_LOGGEDIN + MESSAGE_DEFAULT_LOGGEDOFF,
+        )
+    ],
     'gradebook_weights_incomplete' => [
         'capability' => '',
         'defaults' => array(

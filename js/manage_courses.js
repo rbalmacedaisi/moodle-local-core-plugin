@@ -448,13 +448,18 @@ function ($, ModalFactory, ModalEvents) {
                     : '') + '</div>' +
                 '<ul style="list-style:none;padding:0;margin:6px 0 0;">' + items + '</ul></div>';
         });
+        // Work handed in without a grade blocks the close (the server refuses it
+        // too); only activities never handed in may close as 0.
+        var blocked = p.action_needed > 0;
         var head =
-            '<div style="background:' + (p.action_needed > 0 ? '#fff3cd' : '#e9ecef') +
+            '<div style="background:' + (blocked ? '#f8d7da' : '#e9ecef') +
             ';padding:10px 14px;border-radius:6px;margin-bottom:12px;font-size:13px;">' +
-            (p.action_needed > 0
-                ? '<strong>' + p.action_needed + ' estudiante(s)</strong> tienen entregas sin calificar. '
+            (blocked
+                ? '<strong>No se puede cerrar todavía:</strong> <strong>' + p.action_needed +
+                  ' estudiante(s)</strong> tienen entregas sin calificar. El docente debe calificarlas ' +
+                  'primero; luego use "Volver a revisar". '
                 : 'No hay entregas esperando calificación. ') +
-            'Las actividades <em>sin nota</em> contarán como 0 al cerrar. ' +
+            'Las actividades <em>sin nota</em> (no entregadas) contarán como 0 al cerrar. ' +
             'Cada enlace abre la actividad filtrada en ese estudiante, en otra pestaña.' +
             (pendingMsg ? '<br><br>' + gmkEsc(pendingMsg).replace(/\n/g, '<br>') : '') +
             '</div>';
@@ -463,15 +468,16 @@ function ($, ModalFactory, ModalEvents) {
             '<button class="btn btn-sm btn-outline-secondary gmk-pend-refresh">' +
             '<i class="mdi mdi-refresh"></i> Volver a revisar</button>' +
             '<button class="btn btn-sm btn-light gmk-pend-cancel">Cancelar</button>' +
+            (blocked ? '' :
             '<button class="btn btn-sm btn-danger gmk-pend-close">' +
-            '<i class="mdi mdi-lock"></i> Cerrar de todos modos</button></div>';
+            '<i class="mdi mdi-lock"></i> Cerrar (sin nota = 0)</button>') + '</div>';
         showSubModal('Notas pendientes antes de cerrar', head + rows + btns);
         var ov = $('#gmk-sub-modal-overlay');
         ov.on('click', '.gmk-pend-cancel', function () { ov.remove(); });
         ov.on('click', '.gmk-pend-refresh', function () { ov.remove(); closeClass(classId); });
         ov.on('click', '.gmk-pend-close', function () {
-            if (!confirm('¿Cerrar la clase con estas notas pendientes?\n' +
-                         'Lo que no tenga nota contará como 0 y el libro de calificaciones se bloqueará.')) {
+            if (!confirm('¿Cerrar la clase?\n' +
+                         'Las actividades no entregadas contarán como 0 y el libro de calificaciones se bloqueará.')) {
                 return;
             }
             ov.remove();

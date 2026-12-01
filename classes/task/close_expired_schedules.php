@@ -42,6 +42,7 @@ class close_expired_schedules extends scheduled_task {
 
         if ($count === 0) {
             mtrace("No expired schedules found to close.");
+            self::save_blocked([]);
             mtrace('Task completed.');
             return;
         }
@@ -49,6 +50,7 @@ class close_expired_schedules extends scheduled_task {
         mtrace("Found $count expired classes. Closing with full grade recalculation + academic status...");
 
         $closed = 0; $skipped = 0; $failed = 0;
+        $blocked = [];
         foreach ($expired_classes as $class) {
             try {
                 // Same closure path as manage_courses.php (local_grupomakro_close_class_period):
@@ -62,10 +64,18 @@ class close_expired_schedules extends scheduled_task {
                         $class->id, $s['approved'] ?? 0, $s['failed'] ?? 0, $s['revalid'] ?? 0, $s['no_grade'] ?? 0));
                     $closed++;
                 } else {
-                    // Validation failed (e.g. weights != 100%, no gradable items, no CURSANDO students).
+                    // Validation failed (e.g. weights != 100%, no gradable items, no CURSANDO students,
+                    // or work handed in that still has no grade).
                     // Leave the class OPEN for manual review — never force a wrong close.
                     mtrace("  class {$class->id}: SKIPPED — " . ($res['error'] ?? 'unknown'));
                     $skipped++;
+                    if (!empty($res['pending_grading'])) {
+                        $blocked[(int)$class->id] = [
+                            'students'    => (int)($res['pending_students'] ?? 0),
+                            'submissions' => (int)($res['pending_submissions'] ?? 0),
+                            'at'          => $now,
+                        ];
+                    }
                 }
             } catch (\Throwable $e) {
                 mtrace("  class {$class->id}: ERROR — " . $e->getMessage());
@@ -73,7 +83,92 @@ class close_expired_schedules extends scheduled_task {
             }
         }
 
-        mtrace("Finished. closed=$closed skipped=$skipped errors=$failed of $count.");
+        self::save_blocked($blocked);
+        $notified = $this->notify_teachers($blocked);
+        mtrace("Finished. closed=$closed skipped=$skipped errors=$failed of $count."
+            . " blocked_by_ungraded=" . count($blocked) . " teachers_notified=$notified.");
         mtrace('Task completed.');
+    }
+
+    /**
+     * Classes the task could not close because of ungraded work, as last seen by
+     * the task: classid => ['students' => int, 'submissions' => int, 'at' => int].
+     * Read by the "Clases sin cerrar" dashboard source. Rewritten on every run, so
+     * a class drops out once it is graded and closed.
+     */
+    public static function get_blocked(): array {
+        $raw = get_config('local_grupomakro_core', 'close_blocked_ungraded');
+        $map = $raw ? json_decode($raw, true) : [];
+        return is_array($map) ? $map : [];
+    }
+
+    protected static function save_blocked(array $blocked): void {
+        set_config('close_blocked_ungraded', json_encode($blocked), 'local_grupomakro_core');
+    }
+
+    /**
+     * One message per teacher (main and support) listing their classes that the
+     * task could not close because of ungraded work. Sent on every run while the
+     * class stays blocked: it is the daily reminder until the work is graded.
+     *
+     * @return int Teachers the message was handed to.
+     */
+    protected function notify_teachers(array $blocked): int {
+        global $DB;
+        if (!$blocked) {
+            return 0;
+        }
+        list($in, $params) = $DB->get_in_or_equal(array_keys($blocked));
+        $classes = $DB->get_records_select('gmk_class', "id $in", $params, 'enddate ASC',
+            'id, name, enddate, corecourseid, instructorid, supportinstructorid');
+        $byTeacher = [];
+        foreach ($classes as $c) {
+            foreach ([(int)$c->instructorid, (int)($c->supportinstructorid ?? 0)] as $tid) {
+                if ($tid > 0) {
+                    $byTeacher[$tid][(int)$c->id] = $c;
+                }
+            }
+        }
+        $sent = 0;
+        foreach ($byTeacher as $tid => $list) {
+            $user = \core_user::get_user($tid);
+            if (!$user || $user->deleted || $user->suspended) {
+                continue;
+            }
+            $lines = [];
+            $items = [];
+            foreach ($list as $cid => $c) {
+                $n = (int)$blocked[$cid]['submissions'];
+                $url = (new moodle_url('/course/view.php', ['id' => (int)$c->corecourseid]))->out(false);
+                $lines[] = '- ' . format_string($c->name) . ': ' . $n . ' entrega(s) sin calificar';
+                $items[] = '<li>' . s(format_string($c->name)) . ' — <strong>' . $n
+                    . ' entrega(s) sin calificar</strong> · <a href="' . s($url) . '">Abrir curso</a></li>';
+            }
+            $count = count($list);
+            $subject = get_string('msg:class_close_blocked:subject', 'local_grupomakro_core', $count);
+            $intro = get_string('msg:class_close_blocked:intro', 'local_grupomakro_core', $count);
+
+            $message = new \core\message\message();
+            $message->component = 'local_grupomakro_core';
+            $message->name = 'class_close_blocked';
+            $message->userfrom = \core_user::get_noreply_user();
+            $message->userto = $user;
+            $message->subject = $subject;
+            $message->fullmessage = $intro . "\n\n" . implode("\n", $lines);
+            $message->fullmessageformat = FORMAT_PLAIN;
+            $message->fullmessagehtml = '<p>' . s($intro) . '</p><ul>' . implode('', $items) . '</ul>';
+            $message->smallmessage = $subject;
+            $message->notification = 1;
+            $message->contexturl = (new moodle_url('/local/grupomakro_core/pages/teacher_dashboard.php'))->out(false);
+            $message->contexturlname = get_string('msg:class_close_blocked:contexturlname', 'local_grupomakro_core');
+            try {
+                if (message_send($message)) {
+                    $sent++;
+                }
+            } catch (\Throwable $e) {
+                mtrace("  aviso al docente $tid falló: " . $e->getMessage());
+            }
+        }
+        return $sent;
     }
 }
