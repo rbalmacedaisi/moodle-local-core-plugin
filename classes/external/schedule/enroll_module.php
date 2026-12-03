@@ -296,6 +296,22 @@ class enroll_module {
             $DB->set_field('gmk_class', 'coursesectionid', (int)$moduleClass->coursesectionid, ['id' => (int)$moduleClass->id]);
         }
 
+        // A module needs a gradable activity: without one it can't be reviewed or completed in
+        // Gestión de Módulos (2026-VI: 10005 got 19 students and no activity). Create the standard
+        // assignment now; if that fails, don't enrol anyone into an empty module.
+        try {
+            \local_grupomakro_core\module_grading::ensure_activity((int)$moduleClass->id);
+        } catch (\Throwable $e) {
+            gmk_log('ERROR: enroll_module no pudo crear la actividad del modulo ' . (int)$moduleClass->id
+                . ': ' . $e->getMessage());
+            return [
+                'status'  => 'error',
+                'message' => 'No se pudo crear la actividad calificable del módulo, así que no se inscribió al '
+                    . 'estudiante. Detalle: ' . $e->getMessage(),
+                'duedate' => 0,
+            ];
+        }
+
         // The module class is shared by every student of the subject in the period and is
         // closed once its last active student completes. Enrolling someone new into it must
         // reopen it: a closed class makes the grade resolver treat the module as finished.

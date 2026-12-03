@@ -99,6 +99,65 @@ class module_grading {
     }
 
     /**
+     * Garantiza que el módulo tenga al menos una actividad calificable.
+     *
+     * Un módulo sin actividad no se puede revisar ni completar en Gestión de
+     * Módulos (caso 2026-VI: 10005 con 19 inscritos y ninguna actividad). Si
+     * get_items() no encuentra nada, crea una tarea estándar en la sección del
+     * módulo con el nombre de la asignatura: 100 puntos, entrega de archivos
+     * (hasta 20), comentarios y anotación PDF, completado al entregar. El plazo
+     * de cada estudiante sigue en gmk_module_enrollment.duedate, así que la
+     * tarea no lleva fecha límite propia.
+     *
+     * @return array ['created' => bool, 'cmid' => int]
+     * @throws \Throwable si la actividad no se pudo crear
+     */
+    public static function ensure_activity(int $classid): array {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+
+        $class = $DB->get_record('gmk_class', ['id' => $classid], '*', MUST_EXIST);
+        $items = self::get_items($class);
+        if (!empty($items)) {
+            return ['created' => false, 'cmid' => (int)($items[0]->cmid ?? 0)];
+        }
+
+        $name = (string)$DB->get_field('course', 'fullname', ['id' => (int)$class->corecourseid], MUST_EXIST);
+        $extra = ['allowsubmissionsfromdate' => (int)$class->initdate > 0 ? (int)$class->initdate : 0];
+        $result = local_grupomakro_create_express_activity($classid, 'assign', $name, '', $extra);
+        $instance = (int)$result->instance;
+
+        // create_express_activity deja vacíos el máximo de archivos (el estudiante
+        // no tendría dónde subir) y activa texto en línea; se alinea con la tarea
+        // de práctica 10006, que es la configuración que Académica ya usa.
+        $DB->set_field('assign', 'completionsubmit', 1, ['id' => $instance]);
+        $config = [
+            ['assignsubmission', 'file', 'enabled', 1],
+            ['assignsubmission', 'file', 'maxfilesubmissions', 20],
+            ['assignsubmission', 'file', 'maxsubmissionsizebytes', 0],
+            ['assignsubmission', 'onlinetext', 'enabled', 0],
+            ['assignsubmission', 'comments', 'enabled', 1],
+            ['assignfeedback', 'comments', 'enabled', 1],
+            ['assignfeedback', 'editpdf', 'enabled', 1],
+        ];
+        foreach ($config as [$subtype, $plugin, $setting, $value]) {
+            $where = ['assignment' => $instance, 'subtype' => $subtype, 'plugin' => $plugin, 'name' => $setting];
+            $id = $DB->get_field('assign_plugin_config', 'id', $where);
+            if ($id) {
+                $DB->set_field('assign_plugin_config', 'value', (string)$value, ['id' => $id]);
+            } else {
+                $DB->insert_record('assign_plugin_config', (object)($where + ['value' => (string)$value]));
+            }
+        }
+        rebuild_course_cache((int)$class->corecourseid, true);
+
+        if (function_exists('gmk_log')) {
+            gmk_log("INFO: modulo {$classid} sin actividad calificable; creada tarea cmid={$result->coursemodule}");
+        }
+        return ['created' => true, 'cmid' => (int)$result->coursemodule];
+    }
+
+    /**
      * Estado de una actividad para un estudiante (sin archivos).
      */
     public static function item_state(\stdClass $item, int $userid): array {
