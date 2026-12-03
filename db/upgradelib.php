@@ -1046,6 +1046,13 @@ function assign_capabilities_to_internal_roles() {
             // comentario del 20261001068 daba por hecho que Bienestar ya la tenia,
             // pero nunca estuvo en este array: la pagina le negaba el acceso.
             'local/grupomakro_core:view_attendance_pdf',
+            // 20261001139: Gestion de Modulos Independientes
+            // (pages/module_management.php). Una sola cap abre la pagina, sus 16
+            // acciones AJAX (matricular, solicitar factura, cancelar, calificar,
+            // borrar, etc.), el servicio enroll_module y el entry del menu.
+            // Tambien activa en el dashboard administrativo las colas de modulos
+            // pagados y en mora, que usan esta misma cap.
+            'local/grupomakro_core:manage_modules',
             'local/grupomakro_core:view_grade_report',
             'local/grupomakro_core:view_failed_subjects_report',
             // Everyone on staff lands on the academic panel after login, so the

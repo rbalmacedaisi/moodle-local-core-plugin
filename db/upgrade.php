@@ -5201,5 +5201,13 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261001135, 'local', 'grupomakro_core');
     }
 
+    if ($oldversion < 20261001139) {
+        // Coordinador de Bienestar: acceso a Gestion de Modulos Independientes.
+        // module_management.php y todas sus acciones exigen manage_modules, que
+        // solo tenian Director, Secretaria y Registros.
+        assign_capabilities_to_internal_roles();
+        upgrade_plugin_savepoint(true, 20261001139, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
