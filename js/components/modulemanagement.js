@@ -104,6 +104,8 @@ Vue.component('modulemanagement', {
             reviewForm:         [],      // [{ itemid, grade, feedback, weight }]
             loadingReview:      false,
             savingReview:       false,
+            reportFile:         null,    // archivo elegido para el informe de práctica
+            savingReport:       false,
 
             // Textos de ayuda (íconos ⓘ)
             help: {
@@ -130,6 +132,7 @@ Vue.component('modulemanagement', {
                 reviewWeight: 'Solo cuando el módulo tiene varias actividades: porcentaje de cada una en la nota final. Deben sumar 100%.',
                 reviewSave: '"Guardar calificación": registra la nota y el comentario; el estudiante sigue activo en el módulo.\n"Guardar y completar": además cierra el módulo y pasa la nota final a su historial académico (aprobado con 70 o más).',
                 reviewMoodle: 'Abre el calificador de Moodle para este estudiante (útil para anotar sobre el PDF).',
+                reviewReport: 'Informe de evaluación de la práctica profesional. Lo sube Académica (el estudiante no lo carga). Es obligatorio para completar la práctica.\nFormatos: PDF, Word o imagen, hasta 20 MB. Si sube otro, reemplaza al anterior.\nTambién se ve en la ficha del estudiante (panel académico).',
                 reqStatusFilter: 'Filtra las solicitudes por su estado. "Pagado (por inscribir)" son las que ya pagaron y faltan por inscribir.',
                 reqSearch: 'Escriba el nombre o el correo del estudiante y pulse Enter.',
                 reqPayment: 'Estado del pago de la factura en Odoo. Si aparece "Pendiente" pero el estudiante ya pagó, use "Verificar pago".',
@@ -176,8 +179,12 @@ Vue.component('modulemanagement', {
         reviewAnyGrade() {
             return this.reviewForm.some(a => a.grade !== '' && a.grade !== null);
         },
+        reviewNeedsReport() {
+            return !!(this.reviewDetail && this.reviewDetail.ispractice && !this.reviewDetail.report);
+        },
         reviewCanComplete() {
             if (!this.reviewGradesValid) return false;
+            if (this.reviewNeedsReport) return false;
             if (!this.reviewForm.every(a => a.grade !== '' && a.grade !== null)) return false;
             return !this.reviewIsMulti || Math.abs(this.reviewWeightSum - 100) < 0.01;
         },
@@ -329,6 +336,9 @@ Vue.component('modulemanagement', {
                 _lastsubmission:  info ? info.lastsubmission : 0,
                 _draft:           draft,
                 _gradeLabel:      graded.length === 1 ? graded[0].grade : (graded.length ? graded.length + '/' + acts.length : null),
+                // Práctica profesional: informe de evaluación que sube Académica.
+                _ispractice:      info && info.ispractice !== undefined ? !!info.ispractice : !!student._ispractice,
+                _hasreport:       info && info.hasreport !== undefined ? !!info.hasreport : !!student._hasreport,
             };
         },
 
@@ -367,6 +377,7 @@ Vue.component('modulemanagement', {
             this.reviewEnrollment = enrollment;
             this.reviewDetail = null;
             this.reviewForm = [];
+            this.reportFile = null;
             this.reviewDialog = true;
             this.loadingReview = true;
             try {
@@ -397,6 +408,75 @@ Vue.component('modulemanagement', {
                 this.showMessage('error', e.message || 'No se pudo cargar la entrega.');
             } finally {
                 this.loadingReview = false;
+            }
+        },
+
+        // ── Informe de evaluación de la práctica (lo sube Académica) ─────────
+        async uploadReport() {
+            if (!this.reviewEnrollment || !this.reportFile) return;
+            const f = Array.isArray(this.reportFile) ? this.reportFile[0] : this.reportFile;
+            if (!f) return;
+            if (f.size > 20 * 1024 * 1024) {
+                this.showMessage('error', 'El informe debe pesar menos de 20 MB.');
+                return;
+            }
+            this.savingReport = true;
+            try {
+                const fd = new FormData();
+                fd.append('action', 'local_grupomakro_upload_practice_report');
+                fd.append('sesskey', sesskey);
+                fd.append('enrollmentId', this.reviewEnrollment.id);
+                fd.append('report', f, f.name);
+                const res = await window.axios.post(ajaxUrl, fd);
+                const payload = res.data || {};
+                if (payload.status !== 'success') {
+                    throw new Error(payload.message || ((payload.data || {}).message) || 'No se pudo subir el informe.');
+                }
+                this.$set(this.reviewDetail, 'report', (payload.data || {}).report || null);
+                this.reportFile = null;
+                this._markReport(this.reviewEnrollment.id, true);
+                this.showMessage('success', 'Informe de evaluación guardado.');
+            } catch (e) {
+                console.error('Error uploading practice report:', e);
+                this.showMessage('error', e.message || 'No se pudo subir el informe.');
+            } finally {
+                this.savingReport = false;
+            }
+        },
+
+        async deleteReport() {
+            if (!this.reviewEnrollment || !this.reviewDetail || !this.reviewDetail.report) return;
+            const ok = await window.Swal.fire({
+                title: 'Quitar informe',
+                html: `¿Quitar el informe <b>${this.reviewDetail.report.filename}</b>?`,
+                icon: 'warning', showCancelButton: true,
+                confirmButtonText: 'Sí, quitar', cancelButtonText: 'Cancelar', confirmButtonColor: '#E53935',
+            });
+            if (!ok.isConfirmed) return;
+            this.savingReport = true;
+            try {
+                const params = new URLSearchParams();
+                params.append('action', 'local_grupomakro_delete_practice_report');
+                params.append('sesskey', sesskey);
+                params.append('enrollmentId', this.reviewEnrollment.id);
+                const res = await window.axios.post(ajaxUrl, params);
+                const payload = res.data || {};
+                if (payload.status !== 'success') {
+                    throw new Error(payload.message || ((payload.data || {}).message) || 'No se pudo quitar el informe.');
+                }
+                this.$set(this.reviewDetail, 'report', null);
+                this._markReport(this.reviewEnrollment.id, false);
+            } catch (e) {
+                this.showMessage('error', e.message || 'No se pudo quitar el informe.');
+            } finally {
+                this.savingReport = false;
+            }
+        },
+
+        _markReport(enrollmentId, has) {
+            const idx = this.students.findIndex(s => s.id === enrollmentId);
+            if (idx !== -1) {
+                this.$set(this.students, idx, { ...this.students[idx], _hasreport: has });
             }
         },
 
@@ -1092,6 +1172,12 @@ Vue.component('modulemanagement', {
             <v-progress-circular v-if="item._submission === 'loading'" indeterminate size="14" width="2" color="grey"></v-progress-circular>
             <template v-else>
               <v-chip x-small :color="submissionColor(item)" dark>{{ submissionLabel(item) }}</v-chip>
+              <v-chip v-if="item._ispractice" x-small outlined class="ml-1"
+                :color="item._hasreport ? 'green darken-2' : 'red darken-1'"
+                :title="item._hasreport ? 'Académica ya subió el informe de evaluación' : 'Falta el informe de evaluación (se sube en Revisar)'">
+                <v-icon x-small left>{{ item._hasreport ? 'mdi-file-check-outline' : 'mdi-file-alert-outline' }}</v-icon>
+                {{ item._hasreport ? 'Informe' : 'Sin informe' }}
+              </v-chip>
               <div v-if="item._lastsubmission" class="text-caption grey--text">{{ formatDateTime(item._lastsubmission) }}</div>
             </template>
           </template>
@@ -1269,6 +1355,49 @@ Vue.component('modulemanagement', {
             </v-card-text>
           </v-card>
 
+          <!-- Práctica profesional: informe de evaluación (lo sube Académica) -->
+          <v-card v-if="reviewDetail.ispractice" outlined class="mb-3"
+            :style="reviewDetail.report ? 'border-color:#43A047' : 'border-color:#E53935'">
+            <v-card-subtitle class="pb-1 d-flex align-center">
+              <v-icon small class="mr-1" :color="reviewDetail.report ? 'green darken-2' : 'red darken-1'">
+                {{ reviewDetail.report ? 'mdi-file-check-outline' : 'mdi-file-alert-outline' }}
+              </v-icon>
+              <span class="font-weight-bold black--text">Informe de evaluación de la práctica</span>
+              <mm-info :text="help.reviewReport"></mm-info>
+              <v-spacer></v-spacer>
+              <v-chip x-small dark :color="reviewDetail.report ? 'green darken-2' : 'red darken-1'">
+                {{ reviewDetail.report ? 'Cargado' : 'Obligatorio para completar' }}
+              </v-chip>
+            </v-card-subtitle>
+            <v-card-text class="pt-1">
+              <div v-if="reviewDetail.report" class="d-flex align-center flex-wrap mb-2">
+                <v-icon small class="mr-2" color="blue-grey">{{ fileIcon(reviewDetail.report.mimetype) }}</v-icon>
+                <a :href="reviewDetail.report.url" target="_blank" class="text-body-2" style="text-decoration:none">{{ reviewDetail.report.filename }}</a>
+                <span class="text-caption grey--text ml-2">{{ formatSize(reviewDetail.report.filesize) }}</span>
+                <v-btn icon x-small class="ml-1" :href="reviewDetail.report.url + '&download=1'" title="Descargar">
+                  <v-icon x-small>mdi-download</v-icon>
+                </v-btn>
+                <v-btn v-if="reviewDetail.status === 'active'" icon x-small class="ml-1" color="red darken-1"
+                  title="Quitar informe" :disabled="savingReport" @click="deleteReport">
+                  <v-icon x-small>mdi-delete-outline</v-icon>
+                </v-btn>
+                <div class="text-caption grey--text" style="flex-basis:100%">
+                  Subido {{ formatDateTime(reviewDetail.report.uploadedat) }}{{ reviewDetail.report.uploadedby ? ' por ' + reviewDetail.report.uploadedby : '' }}
+                </div>
+              </div>
+              <div class="d-flex align-center">
+                <v-file-input v-model="reportFile" dense outlined hide-details show-size
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                  :label="reviewDetail.report ? 'Reemplazar informe' : 'Seleccionar informe (PDF, Word o imagen)'"
+                  prepend-icon="mdi-paperclip" :disabled="savingReport"></v-file-input>
+                <v-btn small color="blue darken-2" dark class="ml-2" :loading="savingReport"
+                  :disabled="!reportFile" @click="uploadReport">
+                  <v-icon small left>mdi-upload</v-icon> Subir
+                </v-btn>
+              </div>
+            </v-card-text>
+          </v-card>
+
           <div v-if="reviewIsMulti" class="text-caption">
             Suma de ponderaciones:
             <strong :class="Math.abs(reviewWeightSum - 100) < 0.01 ? 'green--text' : 'red--text'">{{ reviewWeightSum.toFixed(2) }}%</strong>
@@ -1291,6 +1420,9 @@ Vue.component('modulemanagement', {
           :disabled="loadingReview || !reviewCanComplete" @click="saveReview(true)">
           <v-icon small left>mdi-check-circle-outline</v-icon> Guardar y completar
         </v-btn>
+        <div v-if="reviewNeedsReport && reviewDetail.status === 'active'" class="text-caption red--text ml-2" style="max-width:160px;line-height:1.2">
+          Suba el informe de evaluación para poder completar.
+        </div>
       </v-card-actions>
     </v-card>
   </v-dialog>

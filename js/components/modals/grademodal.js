@@ -307,6 +307,13 @@ Vue.component('grademodal', {
                                                             :title="homologationTooltip(homologationFor(course))">
                                                             <v-icon style="font-size:10px;" class="mr-1">mdi-check-decagram</v-icon>{{ homologationChipLabel(homologationFor(course).homologation_type) }}
                                                         </v-chip>
+                                                        <v-chip v-for="rep in practiceReportsFor(course)" :key="'pr' + rep.enrollmentid"
+                                                            x-small dark label color="green darken-2" class="mt-1 ml-1"
+                                                            style="height:15px;font-size:10px;letter-spacing:0.3px;"
+                                                            :href="rep.url" target="_blank" @click.stop
+                                                            :title="'Informe de evaluación de la práctica: ' + rep.filename + (rep.uploadedby ? ' · subido por ' + rep.uploadedby : '')">
+                                                            <v-icon style="font-size:10px;" class="mr-1">mdi-file-check-outline</v-icon>Informe de evaluación
+                                                        </v-chip>
                                                     </td>
                                                     <td class="text-center">
                                                         <v-chip x-small :color="course.statusColor" dark label class="text-caption font-weight-bold">
@@ -1193,6 +1200,7 @@ Vue.component('grademodal', {
     data() {
         return {
             dialog: false,
+            practiceReports: {},
             gradebook: [],
             gradebookCourseGrade: null,
             loadingGradebook: false,
@@ -1294,6 +1302,7 @@ Vue.component('grademodal', {
         }
         this.fetchRevalidations();
         this.fetchStudentModuleRequests();
+        this.fetchPracticeReports();
         if (!this.classId) {
             this.loadSchedulePdfPeriods();
         }
@@ -1352,6 +1361,33 @@ Vue.component('grademodal', {
                 // Director-only data (requires site:config). Silently ignore for other roles.
                 console.debug('fetchRevalidations skipped:', error && error.message);
             }
+        },
+        // Informes de evaluación de práctica profesional (los sube Académica en Gestión de Módulos).
+        async fetchPracticeReports() {
+            if (!this.dataStudent || !this.dataStudent.id) return;
+            try {
+                const url = window.wsUrl || (window.location.origin + '/local/grupomakro_core/ajax.php');
+                const response = await window.axios.get(url, { params: {
+                    action: 'local_grupomakro_get_student_practice_reports',
+                    sesskey: M.cfg.sesskey,
+                    userId: Number(this.dataStudent.id),
+                }});
+                const payload = response && response.data ? response.data : {};
+                if (payload.status === 'success' && Array.isArray(payload.data)) {
+                    const map = {};
+                    payload.data.forEach(r => {
+                        const cid = String(Number(r.corecourseid));
+                        (map[cid] = map[cid] || []).push(r);
+                    });
+                    this.practiceReports = map;
+                }
+            } catch (error) {
+                console.debug('fetchPracticeReports skipped:', error && error.message);
+            }
+        },
+        practiceReportsFor(course) {
+            const cid = Number(course && course.courseid ? course.courseid : 0);
+            return (cid && this.practiceReports && this.practiceReports[String(cid)]) || [];
         },
         async fetchStudentModuleRequests() {
             if (!this.dataStudent || !this.dataStudent.id) return;

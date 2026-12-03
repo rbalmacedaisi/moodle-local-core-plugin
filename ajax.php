@@ -2406,6 +2406,31 @@ try {
                 \local_grupomakro_core\module_grading::save_grades(required_param('enrollmentId', PARAM_INT), $grades_s)];
             break;
 
+        // ── Informe de evaluación de práctica profesional (lo sube Académica) ──
+        case 'local_grupomakro_upload_practice_report':
+            require_sesskey();
+            require_capability('local/grupomakro_core:manage_modules', $context);
+            $response = ['status' => 'success', 'data' => ['report' =>
+                \local_grupomakro_core\module_grading::save_report(required_param('enrollmentId', PARAM_INT),
+                    $_FILES['report'] ?? [])]];
+            break;
+
+        case 'local_grupomakro_delete_practice_report':
+            require_sesskey();
+            require_capability('local/grupomakro_core:manage_modules', $context);
+            \local_grupomakro_core\module_grading::delete_report(required_param('enrollmentId', PARAM_INT));
+            $response = ['status' => 'success', 'data' => ['report' => null]];
+            break;
+
+        case 'local_grupomakro_get_student_practice_reports':
+            // Ficha del estudiante (academicpanel → grademodal).
+            if (!has_capability('local/grupomakro_core:view_academic_panel', $context)) {
+                require_capability('local/grupomakro_core:manage_modules', $context);
+            }
+            $response = ['status' => 'success', 'data' =>
+                \local_grupomakro_core\module_grading::student_reports(required_param('userId', PARAM_INT))];
+            break;
+
         case 'local_grupomakro_get_module_activities':
             // Returns the gradable activities of a module (course/grade category) with the
             // student's current grade normalized to 0-100. Used to decide whether the grading
@@ -2537,6 +2562,15 @@ try {
                 $mod_class = $DB->get_record('gmk_class', ['id' => $enrollment_rec->classid],
                     'id, corecourseid, gradecategoryid, coursesectionid');
                 $module_grade = null;
+
+                // Práctica profesional: no se completa sin el informe de evaluación de Académica.
+                if ($mod_class && \local_grupomakro_core\module_grading::is_practice_course((int)$mod_class->corecourseid)
+                        && !\local_grupomakro_core\module_grading::get_report_file((int)$enrollment_rec->id)) {
+                    $response = ['status' => 'error', 'message' => 'Falta el informe de evaluación de la práctica. '
+                        . 'Súbalo en "Revisar" antes de completar.', 'data' => ['message' => 'Falta el informe de '
+                        . 'evaluación de la práctica. Súbalo en "Revisar" antes de completar.', 'needsreport' => true]];
+                    break;
+                }
 
                 // Grade items that belong to this module. The module's grade category is often
                 // empty (the activity's grade item stays in the course root category), so the

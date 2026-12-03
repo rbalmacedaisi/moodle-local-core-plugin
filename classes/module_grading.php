@@ -190,6 +190,8 @@ class module_grading {
         $items = self::get_items($class);
         $out = [];
         $enrollments = $DB->get_records('gmk_module_enrollment', ['classid' => $classid], '', 'id, userid');
+        $ispractice = self::is_practice_course((int)$class->corecourseid);
+        $withreport = $ispractice ? self::enrollments_with_report(array_keys($enrollments)) : [];
         foreach ($enrollments as $e) {
             $states = [];
             $last = 0;
@@ -204,6 +206,8 @@ class module_grading {
                 'summary'        => self::summarize($states),
                 'lastsubmission' => $last,
                 'activities'     => $states,
+                'ispractice'     => $ispractice,
+                'hasreport'      => !empty($withreport[(int)$e->id]),
             ];
         }
         return $out;
@@ -309,6 +313,7 @@ class module_grading {
             }
             $activities[] = $st;
         }
+        $ispractice = self::is_practice_course((int)$class->corecourseid);
         return [
             'enrollmentid' => (int)$e->id,
             'status'       => (string)$e->status,
@@ -317,6 +322,8 @@ class module_grading {
             'email'        => $user ? $user->email : '',
             'duedate'      => (int)$e->duedate,
             'activities'   => $activities,
+            'ispractice'   => $ispractice,
+            'report'       => $ispractice ? self::report_info((int)$e->id) : null,
         ];
     }
 
@@ -398,6 +405,168 @@ class module_grading {
             $states[] = self::item_state($it, $userid);
         }
         return ['saved' => $saved, 'summary' => self::summarize($states), 'activities' => $states];
+    }
+
+    // ── Informe de evaluación de la práctica profesional ─────────────────────
+    // Lo sube Académica (no el estudiante) al calificar. Se guarda en el
+    // almacenamiento de archivos de Moodle, contexto de sistema, componente
+    // local_grupomakro_core, área practice_eval_report, itemid = id de la
+    // inscripción al módulo (gmk_module_enrollment): queda atado a esa práctica.
+
+    const REPORT_AREA = 'practice_eval_report';
+    const REPORT_MAXBYTES = 20971520; // 20 MB.
+    const REPORT_EXTENSIONS = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png'];
+
+    /**
+     * ¿El curso es de práctica profesional? Mismas asignaturas que la
+     * planificación trata "sin horario" (configurable; por nombre si no se configuró).
+     */
+    public static function is_practice_course(int $courseid): bool {
+        static $ids = null;
+        if ($ids === null) {
+            $ids = \local_grupomakro_core\local\planning\planning_config::unscheduled_subjects()['ids'];
+        }
+        return $courseid > 0 && isset($ids[$courseid]);
+    }
+
+    /** ¿La inscripción es a un módulo de práctica profesional? */
+    public static function is_practice_enrollment(int $enrollmentid): bool {
+        global $DB;
+        $courseid = $DB->get_field_sql(
+            "SELECT gc.corecourseid FROM {gmk_module_enrollment} e JOIN {gmk_class} gc ON gc.id = e.classid
+              WHERE e.id = :id", ['id' => $enrollmentid]);
+        return self::is_practice_course((int)$courseid);
+    }
+
+    /** Archivo del informe de una inscripción, o null. */
+    public static function get_report_file(int $enrollmentid): ?\stored_file {
+        $files = get_file_storage()->get_area_files(\context_system::instance()->id, 'local_grupomakro_core',
+            self::REPORT_AREA, $enrollmentid, 'timemodified DESC, id DESC', false);
+        return $files ? reset($files) : null;
+    }
+
+    /** Datos del informe para la pantalla, o null si no hay. */
+    public static function report_info(int $enrollmentid): ?array {
+        global $DB;
+        $f = self::get_report_file($enrollmentid);
+        if (!$f) {
+            return null;
+        }
+        $by = $f->get_userid() ? $DB->get_record('user', ['id' => $f->get_userid()],
+            'id, firstname, lastname, firstnamephonetic, lastnamephonetic, middlename, alternatename') : null;
+        $url = new \moodle_url('/local/grupomakro_core/pages/module_report_file.php', ['enrollmentid' => $enrollmentid]);
+        return [
+            'filename'   => $f->get_filename(),
+            'filesize'   => (int)$f->get_filesize(),
+            'mimetype'   => (string)$f->get_mimetype(),
+            'uploadedat' => (int)$f->get_timemodified(),
+            'uploadedby' => $by ? fullname($by) : '',
+            'url'        => $url->out(false),
+        ];
+    }
+
+    /** Inscripciones (de la lista) que ya tienen informe: [enrollmentid => true]. */
+    public static function enrollments_with_report(array $enrollmentids): array {
+        global $DB;
+        if (!$enrollmentids) {
+            return [];
+        }
+        list($in, $p) = $DB->get_in_or_equal(array_map('intval', $enrollmentids), SQL_PARAMS_NAMED);
+        $p['ctx'] = \context_system::instance()->id;
+        $p['area'] = self::REPORT_AREA;
+        $rows = $DB->get_fieldset_sql(
+            "SELECT DISTINCT itemid FROM {files}
+              WHERE contextid = :ctx AND component = 'local_grupomakro_core' AND filearea = :area
+                AND filename <> '.' AND itemid $in", $p);
+        return array_fill_keys(array_map('intval', $rows), true);
+    }
+
+    /**
+     * Guarda (o reemplaza) el informe de evaluación de una inscripción de práctica.
+     *
+     * @param array $upload entrada de $_FILES
+     * @return array report_info
+     */
+    public static function save_report(int $enrollmentid, array $upload): array {
+        global $USER;
+        $e = self::require_practice_enrollment($enrollmentid);
+        if (empty($upload) || !isset($upload['error']) || (int)$upload['error'] !== UPLOAD_ERR_OK
+                || empty($upload['tmp_name']) || !is_uploaded_file($upload['tmp_name'])) {
+            $code = (int)($upload['error'] ?? UPLOAD_ERR_NO_FILE);
+            throw new \moodle_exception('generalexceptionmessage', 'error', '',
+                in_array($code, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                    ? 'El archivo es demasiado grande.' : 'No se recibió el archivo del informe.');
+        }
+        if ((int)$upload['size'] <= 0 || (int)$upload['size'] > self::REPORT_MAXBYTES) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '',
+                'El informe debe pesar menos de 20 MB.');
+        }
+        $filename = clean_param(basename((string)$upload['name']), PARAM_FILE);
+        $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if ($filename === '' || !in_array($ext, self::REPORT_EXTENSIONS, true)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '',
+                'Formato no permitido. Suba el informe en PDF, Word (doc/docx) o imagen (jpg/png).');
+        }
+        $fs = get_file_storage();
+        $ctxid = \context_system::instance()->id;
+        // Un informe por inscripción: el nuevo reemplaza al anterior.
+        $fs->delete_area_files($ctxid, 'local_grupomakro_core', self::REPORT_AREA, (int)$e->id);
+        $fs->create_file_from_pathname([
+            'contextid' => $ctxid,
+            'component' => 'local_grupomakro_core',
+            'filearea'  => self::REPORT_AREA,
+            'itemid'    => (int)$e->id,
+            'filepath'  => '/',
+            'filename'  => $filename,
+            'userid'    => (int)$USER->id,
+        ], $upload['tmp_name']);
+        return self::report_info((int)$e->id);
+    }
+
+    /** Quita el informe de una inscripción (solo si el módulo sigue activo). */
+    public static function delete_report(int $enrollmentid): void {
+        $e = self::require_practice_enrollment($enrollmentid);
+        if ($e->status !== 'active') {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '',
+                'La práctica ya está completada: el informe se puede reemplazar, pero no quitar.');
+        }
+        get_file_storage()->delete_area_files(\context_system::instance()->id, 'local_grupomakro_core',
+            self::REPORT_AREA, (int)$e->id);
+    }
+
+    /** Informes de un estudiante (para su ficha): [['corecourseid', 'enrollmentid', ...report_info], ...]. */
+    public static function student_reports(int $userid): array {
+        global $DB;
+        $rows = $DB->get_records_sql(
+            "SELECT e.id, e.status, gc.corecourseid, gc.name AS classname
+               FROM {gmk_module_enrollment} e
+               JOIN {gmk_class} gc ON gc.id = e.classid
+              WHERE e.userid = :u
+           ORDER BY e.id DESC", ['u' => $userid]);
+        $with = self::enrollments_with_report(array_keys($rows));
+        $out = [];
+        foreach ($rows as $r) {
+            if (empty($with[(int)$r->id])) {
+                continue;
+            }
+            $info = self::report_info((int)$r->id);
+            if ($info) {
+                $out[] = ['enrollmentid' => (int)$r->id, 'corecourseid' => (int)$r->corecourseid,
+                    'classname' => (string)$r->classname, 'status' => (string)$r->status] + $info;
+            }
+        }
+        return $out;
+    }
+
+    private static function require_practice_enrollment(int $enrollmentid): \stdClass {
+        global $DB;
+        $e = $DB->get_record('gmk_module_enrollment', ['id' => $enrollmentid], 'id, classid, userid, status', MUST_EXIST);
+        $courseid = (int)$DB->get_field('gmk_class', 'corecourseid', ['id' => $e->classid]);
+        if (!self::is_practice_course($courseid)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '',
+                'El informe de evaluación solo aplica a módulos de práctica profesional.');
+        }
+        return $e;
     }
 
     /**
