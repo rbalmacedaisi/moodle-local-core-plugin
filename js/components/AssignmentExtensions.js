@@ -18,7 +18,7 @@ const AssignmentExtensions = {
                 <v-toolbar flat color="primary" dark class="px-4">
                     <v-icon left>mdi-calendar-clock</v-icon>
                     <v-toolbar-title class="font-weight-bold">
-                        Excepciones de entrega
+                        {{ isQuiz ? 'Excepciones de cierre del cuestionario' : 'Excepciones de entrega' }}
                     </v-toolbar-title>
                     <v-spacer></v-spacer>
                     <span v-if="classInfo && classInfo.name" class="text-caption mr-3">
@@ -76,7 +76,7 @@ const AssignmentExtensions = {
                             <v-col cols="12" sm="6">
                                 <v-chip small :color="defaultDueDate ? 'primary' : 'grey lighten-2'" class="mr-2">
                                     <v-icon x-small left>mdi-calendar</v-icon>
-                                    Entrega por defecto: {{ defaultDueDate ? formatDate(defaultDueDate) : 'sin fecha global' }}
+                                    {{ isQuiz ? 'Cierre por defecto' : 'Entrega por defecto' }}: {{ defaultDueDate ? formatDate(defaultDueDate) : (isQuiz ? 'sin fecha de cierre' : 'sin fecha global') }}
                                 </v-chip>
                             </v-col>
                             <v-col cols="12" sm="6">
@@ -266,6 +266,9 @@ const AssignmentExtensions = {
         // y ocultamos el dropdown del step 1.
         assignId: { type: [Number, String], default: null },
         assignmentName: { type: String, default: '' },
+        // 'assign' (prorroga de la fecha de entrega) o 'quiz' (prorroga de la
+        // fecha de cierre, quiz_overrides.timeclose).
+        modname: { type: String, default: 'assign' },
     },
     data() {
         return {
@@ -307,6 +310,9 @@ const AssignmentExtensions = {
         };
     },
     computed: {
+        isQuiz() {
+            return this.modname === 'quiz';
+        },
         pendingCount() {
             return Object.keys(this.newDueDates).filter((uid) => {
                 const v = this.newDueDates[uid];
@@ -468,13 +474,14 @@ const AssignmentExtensions = {
                         action: 'local_grupomakro_list_course_students_for_overrides',
                         args: JSON.stringify({
                             courseid: parseInt(this.classId, 10),
-                            assignid: parseInt(this.selectedAssignId, 10)
+                            assignid: parseInt(this.selectedAssignId, 10),
+                            modname: this.modname
                         }),
                         ...wsStaticParams
                     }),
                     axios.post(wsUrl, {
                         action: 'local_grupomakro_list_assignment_extensions',
-                        args: JSON.stringify({ assignid: parseInt(this.selectedAssignId, 10) }),
+                        args: JSON.stringify({ assignid: parseInt(this.selectedAssignId, 10), modname: this.modname }),
                         ...wsStaticParams
                     })
                 ]);
@@ -604,7 +611,8 @@ const AssignmentExtensions = {
                         assignid: parseInt(this.selectedAssignId, 10),
                         userid: e.uid,
                         duedate: e.ts,
-                        reason: this.commonReason || ''
+                        reason: this.commonReason || '',
+                        modname: this.modname
                     }),
                     ...wsStaticParams
                 }).then((r) => ({ userid: e.uid, ok: r.data && r.data.status === 'success', msg: r.data && r.data.message })).catch((err) => ({ userid: e.uid, ok: false, msg: err.message }))));
@@ -630,7 +638,7 @@ const AssignmentExtensions = {
             try {
                 const resp = await axios.post(wsUrl, {
                     action: 'local_grupomakro_delete_assignment_user_override',
-                    args: JSON.stringify({ assignid: parseInt(this.selectedAssignId, 10), userid: student.userid }),
+                    args: JSON.stringify({ assignid: parseInt(this.selectedAssignId, 10), userid: student.userid, modname: this.modname }),
                     ...wsStaticParams
                 });
                 if (resp.data && resp.data.status === 'success') {

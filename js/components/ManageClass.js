@@ -244,6 +244,17 @@ const ManageClass = {
                                                                 </template>
                                                                 <span>Hacer visible</span>
                                                             </v-tooltip>
+                                                            <!-- Excepciones de plazo por estudiante: en tareas
+                                                                 prorroga la fecha de entrega y en cuestionarios
+                                                                 la fecha de cierre (overrides nativos de Moodle). -->
+                                                            <v-tooltip bottom v-if="activity.modname === 'assign' || activity.modname === 'quiz'">
+                                                                <template v-slot:activator="{ on, attrs }">
+                                                                    <v-btn icon small color="orange darken-2" class="mr-2" @click.stop.prevent="openExtensionsFor(activity)" v-bind="attrs" v-on="on">
+                                                                        <v-icon>mdi-calendar-clock</v-icon>
+                                                                    </v-btn>
+                                                                </template>
+                                                                <span>{{ activity.modname === 'quiz' ? 'Excepciones: extender el cierre' : 'Excepciones: extender la entrega' }}</span>
+                                                            </v-tooltip>
                                                             <v-tooltip bottom v-if="activity.modname === 'quiz' && activity.visible !== false">
                                                                 <template v-slot:activator="{ on, attrs }">
                                                                     <v-btn icon small color="primary" class="mr-2" @click.stop="openQuizQuestions(activity)" v-bind="attrs" v-on="on">
@@ -278,17 +289,6 @@ const ManageClass = {
                                                                 </template>
                                                                 <span>Eliminar actividad</span>
                                                             </v-tooltip>
-                                                            <v-btn
-                                                                v-if="activity.modname === 'assign'"
-                                                                icon
-                                                                small
-                                                                color="orange darken-2"
-                                                                class="mr-2"
-                                                                :title="'Excepciones de entrega'"
-                                                                @click.stop.prevent="openExtensionsFor(activity)"
-                                                            >
-                                                                <v-icon>mdi-calendar-clock</v-icon>
-                                                            </v-btn>
                                                             <!-- Gestion de grupos de calificacion grupal
                                                                  (20261001080). Solo visible si la actividad
                                                                  tiene el flag enableGroupGrading=1. Abre un
@@ -736,8 +736,10 @@ const ManageClass = {
                 :model-value="extensionsOpen"
                 @update:model-value="extensionsOpen = $event"
                 :class-id="classId"
+                :key="extensionsActivity.modname + '-' + extensionsActivity.instance"
                 :assign-id="extensionsActivity && extensionsActivity.instance"
                 :assignment-name="extensionsActivity && extensionsActivity.name"
+                :modname="extensionsActivity && extensionsActivity.modname"
             ></assignment-extensions>
 
             <!-- Modal standalone para gestion de grupos de calificacion
@@ -1799,8 +1801,7 @@ const ManageClass = {
         // para que se abra con esa actividad pre-seleccionada.
         openExtensionsFor(activity) {
             console.log('[GMK DEBUG] openExtensionsFor llamado con:', activity);
-            if (!activity || activity.modname !== 'assign') {
-                console.warn('[GMK DEBUG] Actividad rechazada (modname !== assign):', activity && activity.modname);
+            if (!activity || (activity.modname !== 'assign' && activity.modname !== 'quiz')) {
                 return;
             }
             this.extensionsActivity = activity;

@@ -77,41 +77,104 @@ class assignment_extension_manager {
     }
 
     /**
+     * Tabla y campos del override nativo segun el tipo de actividad. En un
+     * cuestionario el "plazo" es timeclose (cierre); en una tarea, duedate.
+     */
+    private static function spec(string $modname): array {
+        if ($modname === 'quiz') {
+            return ['table' => 'quiz_overrides', 'fk' => 'quiz', 'field' => 'timeclose',
+                    'module' => 'quiz', 'cache' => 'mod_quiz', 'submitcap' => 'mod/quiz:attempt'];
+        }
+        if ($modname === 'assign') {
+            return ['table' => 'assign_overrides', 'fk' => 'assignid', 'field' => 'duedate',
+                    'module' => 'assign', 'cache' => 'mod_assign', 'submitcap' => 'mod/assign:submit'];
+        }
+        throw new \invalid_parameter_exception('Tipo de actividad no soportado: ' . $modname);
+    }
+
+    /**
+     * Lo mismo que hace overrideedit.php de Moodle despues de guardar o borrar
+     * un override: invalidar la cache de overrides (si no, Moodle sigue usando
+     * la fecha anterior), actualizar el evento de calendario del estudiante y,
+     * en cuestionarios, recalcular los intentos abiertos para que el cron no
+     * los cierre con la fecha vieja.
+     */
+    private static function after_override_change(string $modname, int $instanceid, int $userid): void {
+        global $CFG, $DB;
+        $sp = self::spec($modname);
+        \cache::make($sp['cache'], 'overrides')->delete("{$instanceid}_u_{$userid}");
+        $override = (object)['userid' => $userid];
+        try {
+            if ($modname === 'quiz') {
+                require_once($CFG->dirroot . '/mod/quiz/lib.php');
+                require_once($CFG->dirroot . '/mod/quiz/locallib.php');
+                $quiz = $DB->get_record('quiz', ['id' => $instanceid], '*', MUST_EXIST);
+                quiz_update_open_attempts(['quizid' => $instanceid, 'userid' => $userid]);
+                quiz_update_events($quiz, $override);
+            } else {
+                require_once($CFG->dirroot . '/mod/assign/locallib.php');
+                $cm = get_coursemodule_from_instance('assign', $instanceid, 0, false, MUST_EXIST);
+                $assign = new \assign(\context_module::instance($cm->id), $cm, null);
+                assign_update_events($assign, $override);
+            }
+        } catch (\Throwable $e) {
+            // El override ya quedo guardado y la cache invalidada; el calendario
+            // es secundario y no debe tumbar la operacion.
+            debugging('after_override_change: ' . $e->getMessage(), DEBUG_DEVELOPER);
+        }
+    }
+
+    /**
      * Crea o actualiza una prorroga individual para un estudiante en una
-     * actividad. UPSERT: si ya existe un override (groupid NULL + userid) para
-     * esa asignacion, se actualiza in-place; si no, se crea. Audita el antes y
-     * el despues en gmk_assignment_extension_log.
+     * tarea (assign_overrides.duedate) o un cuestionario (quiz_overrides.timeclose).
+     * UPSERT sobre el override de usuario (groupid NULL); en un override que ya
+     * existia solo se toca la fecha, el resto de campos se conserva. Audita el
+     * antes y el despues en gmk_assignment_extension_log.
      *
-     * @param int    $assignid     mdl_assign.id
+     * @param int    $instanceid   mdl_assign.id o mdl_quiz.id
      * @param int    $userid       mdl_user.id del estudiante
-     * @param int    $newduedate   nuevo due date (Unix timestamp > now)
+     * @param int    $newduedate   nueva fecha (Unix timestamp > now)
      * @param int    $actorid      mdl_user.id del docente que aplica
      * @param string $reason       razon opcional
+     * @param string $modname      'assign' o 'quiz'
      * @return array {override_id:int, old_duedate:int|null, new_duedate:int}
      */
-    public static function set_user_override(int $assignid, int $userid, int $newduedate, int $actorid, string $reason = ''): array {
+    public static function set_user_override(int $instanceid, int $userid, int $newduedate, int $actorid,
+            string $reason = '', string $modname = 'assign'): array {
         global $DB;
+        $sp = self::spec($modname);
 
-        if ($assignid <= 0 || $userid <= 0 || $newduedate <= time()) {
-            throw new \invalid_parameter_exception('Parametros invalidos: assignid, userid y duedate (futuro) son requeridos.');
+        if ($instanceid <= 0 || $userid <= 0 || $newduedate <= time()) {
+            throw new \invalid_parameter_exception('Parametros invalidos: actividad, estudiante y fecha (futura) son requeridos.');
         }
 
         $now = time();
-        $existing = $DB->get_record('assign_overrides', [
-            'assignid' => $assignid,
+        $existing = $DB->get_record($sp['table'], [
+            $sp['fk']  => $instanceid,
             'userid'   => $userid,
             'groupid'  => null,
         ], '*', IGNORE_MULTIPLE);
 
         $oldduedate = null;
         if ($existing) {
-            $oldduedate = $existing->duedate;
-            $existing->duedate = $newduedate;
-            $DB->update_record('assign_overrides', $existing);
+            $oldduedate = $existing->{$sp['field']};
+            $existing->{$sp['field']} = $newduedate;
+            $DB->update_record($sp['table'], $existing);
             $overrideid = (int)$existing->id;
+        } else if ($modname === 'quiz') {
+            $overrideid = (int)$DB->insert_record('quiz_overrides', (object)[
+                'quiz'      => $instanceid,
+                'groupid'   => null,
+                'userid'    => $userid,
+                'timeopen'  => null,
+                'timeclose' => $newduedate,
+                'timelimit' => null,
+                'attempts'  => null,
+                'password'  => null,
+            ]);
         } else {
-            $record = (object)[
-                'assignid' => $assignid,
+            $overrideid = (int)$DB->insert_record('assign_overrides', (object)[
+                'assignid' => $instanceid,
                 'groupid'  => null,
                 'userid'   => $userid,
                 'sortorder' => 0,
@@ -119,13 +182,13 @@ class assignment_extension_manager {
                 'duedate'  => $newduedate,
                 'cutoffdate' => null,
                 'timelimit' => null,
-            ];
-            $overrideid = (int)$DB->insert_record('assign_overrides', $record);
+            ]);
         }
 
         // Auditoria.
         $DB->insert_record('gmk_assignment_extension_log', (object)[
-            'assignid'      => $assignid,
+            'modname'       => $sp['module'],
+            'assignid'      => $instanceid,
             'userid'        => $userid,
             'old_duedate'   => $oldduedate,
             'new_duedate'   => $newduedate,
@@ -133,6 +196,8 @@ class assignment_extension_manager {
             'reason'        => $reason,
             'timecreated'   => $now,
         ]);
+
+        self::after_override_change($modname, $instanceid, $userid);
 
         return [
             'override_id' => $overrideid,
@@ -147,10 +212,11 @@ class assignment_extension_manager {
      *
      * @return bool
      */
-    public static function delete_user_override(int $assignid, int $userid, int $actorid): bool {
+    public static function delete_user_override(int $instanceid, int $userid, int $actorid, string $modname = 'assign'): bool {
         global $DB;
-        $existing = $DB->get_record('assign_overrides', [
-            'assignid' => $assignid,
+        $sp = self::spec($modname);
+        $existing = $DB->get_record($sp['table'], [
+            $sp['fk']  => $instanceid,
             'userid'   => $userid,
             'groupid'  => null,
         ], '*', IGNORE_MULTIPLE);
@@ -158,15 +224,17 @@ class assignment_extension_manager {
             return false;
         }
         $DB->insert_record('gmk_assignment_extension_log', (object)[
-            'assignid'      => $assignid,
+            'modname'       => $sp['module'],
+            'assignid'      => $instanceid,
             'userid'        => $userid,
-            'old_duedate'   => $existing->duedate,
+            'old_duedate'   => $existing->{$sp['field']},
             'new_duedate'   => 0,
             'actor_userid'  => $actorid,
             'reason'        => 'deleted',
             'timecreated'   => time(),
         ]);
-        $DB->delete_records('assign_overrides', ['id' => $existing->id]);
+        $DB->delete_records($sp['table'], ['id' => $existing->id]);
+        self::after_override_change($modname, $instanceid, $userid);
         return true;
     }
 
@@ -176,20 +244,24 @@ class assignment_extension_manager {
      *
      * @return array
      */
-    public static function list_extensions(int $assignid, int $audithistorylimit = 50): array {
+    public static function list_extensions(int $assignid, int $audithistorylimit = 50, string $modname = 'assign'): array {
         global $DB;
-        $assign = $DB->get_record('assign', ['id' => $assignid], 'id,duedate,allowsubmissionsfromdate,cutoffdate,name', IGNORE_MISSING);
+        $sp = self::spec($modname);
+        $assign = $DB->get_record($sp['module'], ['id' => $assignid], 'id, name, ' . $sp['field'] . ' AS duedate', IGNORE_MISSING);
         if (!$assign) {
             throw new \invalid_parameter_exception('Actividad no encontrada.');
         }
 
+        // Solo overrides con fecha propia: en un cuestionario puede haber
+        // overrides de usuario que solo cambian tiempo limite o intentos.
         $overrides = $DB->get_records_sql(
-            'SELECT o.id, o.assignid, o.userid, o.duedate, o.allowsubmissionsfromdate, o.cutoffdate,
+            "SELECT o.id, o.userid, o.{$sp['field']} AS duedate,
                     u.firstname, u.lastname, u.email
-             FROM {assign_overrides} o
+             FROM {{$sp['table']}} o
              JOIN {user} u ON u.id = o.userid
-             WHERE o.assignid = :aid AND o.userid IS NOT NULL AND o.groupid IS NULL
-             ORDER BY u.lastname, u.firstname',
+             WHERE o.{$sp['fk']} = :aid AND o.userid IS NOT NULL AND o.groupid IS NULL
+               AND o.{$sp['field']} IS NOT NULL
+             ORDER BY u.lastname, u.firstname",
             ['aid' => $assignid]
         );
 
@@ -211,9 +283,9 @@ class assignment_extension_manager {
              FROM {gmk_assignment_extension_log} l
              JOIN {user} u ON u.id = l.userid
              LEFT JOIN {user} a ON a.id = l.actor_userid
-             WHERE l.assignid = :aid
+             WHERE l.assignid = :aid AND l.modname = :modname
              ORDER BY l.timecreated DESC',
-            ['aid' => $assignid],
+            ['aid' => $assignid, 'modname' => $sp['module']],
             0,
             $audithistorylimit
         );
@@ -277,19 +349,19 @@ class assignment_extension_manager {
      * @param int|null $assignid Si se pasa, anade el override individual vigente.
      * @return array
      */
-    public static function list_course_students(int $courseid, ?int $assignid = null): array {
+    public static function list_course_students(int $courseid, ?int $assignid = null, string $modname = 'assign'): array {
         global $DB;
+        $sp = self::spec($modname);
         $corecourseid = self::resolve_course_id($courseid);
         $ctx = \context_course::instance($corecourseid);
-        $students = get_enrolled_users($ctx, 'mod/assign:submit', 0, 'u.id,u.firstname,u.lastname,u.email', 'u.lastname, u.firstname');
+        $students = get_enrolled_users($ctx, $sp['submitcap'], 0, 'u.id,u.firstname,u.lastname,u.email', 'u.lastname, u.firstname');
         $overrides = [];
         if ($assignid) {
-            $rows = $DB->get_records('assign_overrides', [
-                'assignid' => $assignid,
-                'groupid'  => null,
-            ]);
+            $rows = $DB->get_records_select($sp['table'],
+                "{$sp['fk']} = :aid AND groupid IS NULL AND userid IS NOT NULL AND {$sp['field']} IS NOT NULL",
+                ['aid' => $assignid]);
             foreach ($rows as $r) {
-                $overrides[(int)$r->userid] = (int)$r->duedate;
+                $overrides[(int)$r->userid] = (int)$r->{$sp['field']};
             }
         }
         $out = [];

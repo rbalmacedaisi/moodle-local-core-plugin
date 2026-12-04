@@ -1057,7 +1057,8 @@ try {
                 (int)$data['assignid'],
                 (int)$data['userid'],
                 (int)$data['duedate'],
-                (string)($data['reason'] ?? '')
+                (string)($data['reason'] ?? ''),
+                (string)($data['modname'] ?? 'assign')
             );
             $response = [
                 'status'      => $result['status']      ?? 'success',
@@ -1070,8 +1071,14 @@ try {
 
         case 'local_grupomakro_list_assignment_extensions':
             require_once($CFG->dirroot . '/local/grupomakro_core/classes/external/teacher/assignment_extensions.php');
-            $assignid = required_param('assignid', PARAM_INT);
-            $result = \local_grupomakro_core\external\teacher\assignment_extensions::list_overrides($assignid);
+            // AssignmentExtensions.js manda {assignid, modname} dentro de args
+            // (JSON); se acepta tambien el parametro suelto por compatibilidad.
+            // Antes solo se leia assignid suelto y la lista de prorrogas vigentes
+            // nunca cargaba desde el modal.
+            $listargs = json_decode(optional_param('args', '', PARAM_RAW), true) ?: [];
+            $assignid = !empty($listargs['assignid']) ? (int)$listargs['assignid'] : required_param('assignid', PARAM_INT);
+            $modname = (string)($listargs['modname'] ?? optional_param('modname', 'assign', PARAM_ALPHA));
+            $result = \local_grupomakro_core\external\teacher\assignment_extensions::list_overrides($assignid, $modname);
             $response = [
                 'status' => 'success',
                 'data'   => [
@@ -1089,7 +1096,8 @@ try {
             if (!$data) throw new moodle_exception('invalidjson');
             $result = \local_grupomakro_core\external\teacher\assignment_extensions::delete_override(
                 (int)$data['assignid'],
-                (int)$data['userid']
+                (int)$data['userid'],
+                (string)($data['modname'] ?? 'assign')
             );
             $response = [
                 'status'  => $result['status']  ?? 'success',
@@ -1118,7 +1126,8 @@ try {
             if (!$data) throw new moodle_exception('invalidjson');
             $result = \local_grupomakro_core\external\teacher\assignment_extensions::list_course_students(
                 (int)$data['courseid'],
-                (int)($data['assignid'] ?? 0)
+                (int)($data['assignid'] ?? 0),
+                (string)($data['modname'] ?? 'assign')
             );
             $response = [
                 'status' => 'success',

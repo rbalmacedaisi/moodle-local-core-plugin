@@ -1695,7 +1695,8 @@
     <TABLE NAME="gmk_assignment_extension_log" COMMENT="Auditoria del feature de prorroga individual de entregas desde el dashboard docente. Una fila por modificacion; sirve para responder 'quien le dio cuando a quien y por que' sin tener que mirar los row de mdl_assign_overrides que se pueden borrar.">
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
-        <FIELD NAME="assignid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="mdl_assign.id"/>
+        <FIELD NAME="modname" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="assign" SEQUENCE="false" COMMENT="assign o quiz: tipo de la actividad de assignid"/>
+        <FIELD NAME="assignid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="mdl_assign.id o mdl_quiz.id segun modname"/>
         <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="mdl_user.id del estudiante favorecido"/>
         <FIELD NAME="old_duedate" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="mdl_assign.duedate antes (NULL si no existia override)"/>
         <FIELD NAME="new_duedate" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="mdl_assign.duedate que queda vigente"/>

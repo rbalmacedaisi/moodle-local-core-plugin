@@ -5209,5 +5209,16 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261001139, 'local', 'grupomakro_core');
     }
 
+    if ($oldversion < 20261001142) {
+        // Prorrogas individuales tambien para cuestionarios: el historial
+        // distingue tarea (assignid = mdl_assign.id) de cuestionario (= mdl_quiz.id).
+        $table = new xmldb_table('gmk_assignment_extension_log');
+        $field = new xmldb_field('modname', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'assign', 'id');
+        if ($dbman->table_exists($table) && !$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        upgrade_plugin_savepoint(true, 20261001142, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

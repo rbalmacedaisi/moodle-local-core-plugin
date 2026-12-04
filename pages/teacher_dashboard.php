@@ -40,7 +40,7 @@ $PAGE->requires->js(new moodle_url('https://unpkg.com/axios/dist/axios.min.js'),
 // 20261022001 = ActivityCreationWizard (oportunidades) y grademodal (Créditos Oficiales).
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/TeacherDashboard.js?v=20261028001'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/ActivityCreationWizard.js?v=20261022001'), true);
-$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/ManageClass.js?v=20261021001'), true);
+$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/ManageClass.js?v=20261001142'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/studenttable.js?v=20251231050'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/TeacherStudentTable.js?v=20261001107'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/GradesGrid.js?v=20260827000'), true);
@@ -59,7 +59,7 @@ $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/quizedi
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/QuizEditor.js?v=20260323003'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AttendancePanel.js?v=20260709001'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AttendanceMatrix.js?v=20261021002'), true);
-$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AssignmentExtensions.js?v=20261001092'), true);
+$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AssignmentExtensions.js?v=20261001142'), true);
 // Mensajeria estudiante-docente (20261001107).
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/TeacherMessages.js?v=20261001107'), true);
 
