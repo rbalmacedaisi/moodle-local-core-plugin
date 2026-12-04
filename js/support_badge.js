@@ -196,7 +196,10 @@
             + '.gmk-tkt-modal .gmk-tkt-actions{padding:0 16px 14px}'
             + '.gmk-tkt-modal .gmk-tkt-btn{flex:1 1 auto}'
             + '.gmk-tkt-help{background:#1565c0 !important}'
+            // Panel docente: a la izquierda para no tapar el boton de actividades de la esquina derecha.
+            + '#page-local-grupomakro_core-pages-teacher_dashboard .gmk-tkt-root{right:auto;left:calc(8px + env(safe-area-inset-left));align-items:flex-start}'
             + '@media (min-width:600px){'
+            + '#page-local-grupomakro_core-pages-teacher_dashboard .gmk-tkt-root{left:calc(16px + env(safe-area-inset-left))}'
             + '.gmk-tkt-root{right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));font-size:14px}'
             + '.gmk-tkt-label{display:inline}'
             + '.gmk-tkt-pill a,.gmk-tkt-pill button{min-height:38px;padding:0 11px}'
