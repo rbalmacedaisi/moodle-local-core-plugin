@@ -354,7 +354,11 @@ class assignment_extension_manager {
         $sp = self::spec($modname);
         $corecourseid = self::resolve_course_id($courseid);
         $ctx = \context_course::instance($corecourseid);
-        $students = get_enrolled_users($ctx, $sp['submitcap'], 0, 'u.id,u.firstname,u.lastname,u.email', 'u.lastname, u.firstname');
+        // Solo los estudiantes de la clase (su grupo), no todos los inscritos del
+        // curso: un mismo curso Moodle lo comparten varias clases y el docente
+        // veia estudiantes de otras secciones (9955: 152 en vez de 24).
+        $groupid = (int)$DB->get_field('gmk_class', 'groupid', ['id' => $courseid, 'corecourseid' => $corecourseid]);
+        $students = get_enrolled_users($ctx, $sp['submitcap'], $groupid, 'u.id,u.firstname,u.lastname,u.email', 'u.lastname, u.firstname');
         $overrides = [];
         if ($assignid) {
             $rows = $DB->get_records_select($sp['table'],
