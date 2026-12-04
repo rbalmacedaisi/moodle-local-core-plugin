@@ -334,6 +334,13 @@ class wellness_carnet_manager {
     /** Statuses considered "current" for the carnet. */
     private const ACTIVE_PLAN_STATUSES = ['activo', ''];
 
+    /**
+     * The carnet shows the student's main career. Flight attendants also get
+     * "CURSOS COMPLEMENTARIOS TPC" and welders "CURSO DE BUCEO COMERCIAL" as a
+     * second, newer plan, so the newest plan is not the career: a technical
+     * career ("TÉCNICO SUPERIOR ...") always wins, an active one first, even
+     * if it is suspended or deferred. Without one, the newest active plan.
+     */
     private static function resolve_current_plan_name(int $userid): string {
         global $DB;
         $row = $DB->get_record_sql(
@@ -342,9 +349,13 @@ class wellness_carnet_manager {
                JOIN {local_learning_plans} lp ON lp.id = llu.learningplanid
               WHERE llu.userid = :uid
                 AND llu.userroleid = :role
-                AND (llu.status = 'activo' OR llu.status = '' OR llu.status IS NULL)
-           ORDER BY llu.timecreated DESC",
-            ['uid' => $userid, 'role' => self::STUDENT_USERROLEID], IGNORE_MULTIPLE);
+                AND (llu.status = 'activo' OR llu.status = '' OR llu.status IS NULL
+                     OR UPPER(lp.name) LIKE :career1)
+           ORDER BY CASE WHEN UPPER(lp.name) LIKE :career2 THEN 0 ELSE 1 END,
+                    CASE WHEN llu.status = 'activo' OR llu.status = '' OR llu.status IS NULL THEN 0 ELSE 1 END,
+                    llu.timecreated DESC",
+            ['uid' => $userid, 'role' => self::STUDENT_USERROLEID,
+             'career1' => 'TÉCNICO SUPERIOR%', 'career2' => 'TÉCNICO SUPERIOR%'], IGNORE_MULTIPLE);
         return (string)($row->plan_name ?? '');
     }
 
