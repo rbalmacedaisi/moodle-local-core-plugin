@@ -926,19 +926,33 @@ if (!is_siteadmin() && !is_enrolled($coursecontext, $USER, '', true)) {
     );
 }
 
-require_login($course, true, $cm);
-
-if (!empty($session->groupid) && !groups_is_member((int)$session->groupid, $USER->id)) {
+// A QR from another group of the same course (several groups share the course
+// and the same time slot) must also end in the LXP result page. Its attendance
+// activity is hidden from the student, and require_login($course, true, $cm)
+// would send them to the Moodle course page with nothing recorded and no
+// explanation (case 05-12-2026, sesion 14495). So the group and the activity
+// visibility are checked before require_login().
+$othergroup = !empty($session->groupid) && !groups_is_member((int)$session->groupid, $USER->id);
+$cmhidden = false;
+try {
+    $cmhidden = !get_fast_modinfo($course, (int)$USER->id)->get_cm((int)$cm->id)->uservisible;
+} catch (Throwable $e) {
+    $cmhidden = false; // Let require_login() decide.
+}
+if (!is_siteadmin() && ($othergroup || $cmhidden)) {
     gmk_qr_finish(
         'error',
         'group_mismatch',
-        'No te encuentras matriculado en este grupo. Dirigete a la Direccion Academica para revisar tu asignacion de grupos.',
+        'Este QR es de otra clase (' . $target['classname'] . '), no de la tuya. Tu asistencia NO quedo registrada. '
+            . 'Escanea el QR que muestra el docente de tu clase.',
         $target,
         $sessionid,
         (int)$USER->id,
-        ['groupid' => (int)$session->groupid]
+        ['groupid' => (int)$session->groupid, 'other_group' => $othergroup, 'cm_hidden' => $cmhidden]
     );
 }
+
+require_login($course, true, $cm);
 
 // Financial gate: a student in arrears cannot self-register attendance. This
 // check lives HERE, in the bridge, and not only in the student app: the app
