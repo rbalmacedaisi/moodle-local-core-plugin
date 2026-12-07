@@ -5229,7 +5229,7 @@ if ($oldversion < 20261001093) {
             $DB->insert_record('gmk_letter_type', (object)[
                 'code' => 'credito_ifarhu',
                 'name' => 'Documentos para crédito IFARHU',
-                'warningtext' => 'Paquete con sello fresco y firma para el crédito educativo del IFARHU: '
+                'warningtext' => 'Paquete con sello fresco y firma de la Dirección Académica para el crédito educativo del IFARHU: '
                     . 'plan de estudio, calendario por cuatrimestre, costo de la carrera, certificación de inicio y '
                     . 'terminación, recibo de matrícula con el detalle de materias y convalidación si aplica. '
                     . 'Se entrega cuando la matrícula y la primera cuota están pagadas.',
