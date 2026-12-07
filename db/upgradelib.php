@@ -453,6 +453,9 @@ function assign_capabilities_to_internal_roles() {
     // local/grupomakro_core:import_grades cap declared in db/access.php.
     $role_caps = [
         'gmk_director_academico' => [
+            // Cartas (20261001143): ve la bandeja de cartas y su cola en el tablero,
+            // como Secretaria y Registros (pedidos de Sofia para el credito IFARHU).
+            'local/grupomakro_core:managerequests',
             // Mesa de ayuda (20261001120): atiende y tiene vista constante de todas
             // las bandejas, salvo los tickets confidenciales de Psicologia.
             'local/grupomakro_core:support_agent',

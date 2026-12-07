@@ -5220,5 +5220,46 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261001142, 'local', 'grupomakro_core');
     }
 
+    if ($oldversion < 20261001143) {
+        // Sofia (asesora virtual del CRM) pide al area academica los documentos sellados
+        // del credito IFARHU a nombre del estudiante (crm_letters.php). Tipo manual y fisico
+        // (sello fresco), sin costo; entra a la bandeja de cartas y al tablero.
+        if (!$DB->record_exists('gmk_letter_type', ['code' => 'credito_ifarhu'])) {
+            $now = time();
+            $DB->insert_record('gmk_letter_type', (object)[
+                'code' => 'credito_ifarhu',
+                'name' => 'Documentos para crédito IFARHU',
+                'warningtext' => 'Paquete con sello fresco y firma para el crédito educativo del IFARHU: '
+                    . 'plan de estudio, calendario por cuatrimestre, costo de la carrera, certificación de inicio y '
+                    . 'terminación, recibo de matrícula con el detalle de materias y convalidación si aplica. '
+                    . 'Se entrega cuando la matrícula y la primera cuota están pagadas.',
+                'cost' => 0,
+                'active' => 1,
+                'deliverymode' => 'fisica',
+                'generationmode' => 'manual',
+                'autostamp' => 0,
+                'autosignature' => 0,
+                'odoo_product_id' => 0,
+                'template_html' => '',
+                'sla_json' => json_encode(['pendiente_gestion' => 2340]),
+                'pickup_note' => 'Retirar en Secretaría Académica con la cédula.',
+                'usermodified' => 0,
+                'timecreated' => $now,
+                'timemodified' => $now,
+            ]);
+        }
+        // Clave para el CRM; se copia a las credenciales del CRM (moodle.cartas_token).
+        if ((string)get_config('local_grupomakro_core', 'crm_letters_token') === '') {
+            set_config('crm_letters_token', bin2hex(random_bytes(24)), 'local_grupomakro_core');
+        }
+        // Direccion Academica: bandeja de cartas y su cola en el tablero.
+        $role = $DB->get_record('role', ['shortname' => 'gmk_director_academico']);
+        if ($role) {
+            assign_capability('local/grupomakro_core:managerequests', CAP_ALLOW, (int)$role->id,
+                context_system::instance()->id, true);
+        }
+        upgrade_plugin_savepoint(true, 20261001143, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
