@@ -1,0 +1,163 @@
+<?php
+// This file is part of local_grupomakro_core. Aula virtual v332 (hilo H7).
+//
+// Reglas de negocio de la v332 para tareas y evaluaciones (doc 86 §5.7, §5.11).
+// Funciones puras: se prueban sin base de datos (tests/aula_reglas_test.php).
+
+namespace local_grupomakro_core\aula;
+
+defined('MOODLE_INTERNAL') || die();
+
+class reglas {
+
+    /** Etapas de evaluación de la v332 (acadEtapas): 25/50/75/100 % de las clases. */
+    const ETAPAS = [25, 50, 75, 100];
+
+    /** Estados de un módulo de contenido (acadModSet). */
+    const MOD_ESTADOS = ['borrador', 'enviado', 'aprobado', 'devuelto'];
+
+    /** Mínimo de palabras de una tarea (regla TI «tareaMin», 80 por defecto). */
+    public static function tarea_min_palabras(): int {
+        $v = (int)get_config('local_grupomakro_core', 'aula_tarea_min_palabras');
+        return $v > 0 ? $v : 80;
+    }
+
+    /** Cuenta palabras como la v332: texto plano partido por espacios. */
+    public static function contar_palabras(string $texto): int {
+        $plano = trim(html_entity_decode(strip_tags(str_replace(['<br', '</p>', '</div>', '</li>'], [' <br', ' </p>', ' </div>', ' </li>'], $texto)), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($plano === '') {
+            return 0;
+        }
+        return count(preg_split('/\s+/u', $plano));
+    }
+
+    /** t-crear: título y fecha límite obligatorios; la fecha no puede haber pasado. */
+    public static function validar_tarea_nueva(string $titulo, string $limite, string $hoy): void {
+        if (trim($titulo) === '' || trim($limite) === '') {
+            throw new regla_exception('tarea_datos', 'Título y fecha límite');
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $limite)) {
+            throw new regla_exception('fecha', 'Fecha inválida (use AAAA-MM-DD)');
+        }
+        if ($limite < $hoy) {
+            throw new regla_exception('tarea_vencida', 'La fecha límite ya pasó: elige hoy o una fecha futura');
+        }
+    }
+
+    /**
+     * t-entregar: mínimo de palabras, una sola entrega, dentro del plazo.
+     * (La pertenencia al grupo se valida aparte.)
+     */
+    public static function validar_entrega(string $texto, bool $yaentregada, int $limite, int $ahora, int $minimo): void {
+        $n = self::contar_palabras($texto);
+        if ($n < $minimo) {
+            throw new regla_exception('tarea_palabras', 'Mínimo ' . $minimo . ' palabras (llevas ' . $n . ')');
+        }
+        if ($yaentregada) {
+            throw new regla_exception('tarea_ya_entregada', 'Ya la entregaste');
+        }
+        if ($limite > 0 && $ahora > $limite) {
+            throw new regla_exception('tarea_fuera_plazo', 'La fecha límite de esta tarea ya pasó');
+        }
+    }
+
+    /** Nota 0–100 entera (acadDocCambio2) o null para borrar. */
+    public static function normalizar_nota($nota): ?int {
+        if ($nota === null || $nota === '') {
+            return null;
+        }
+        return max(0, min(100, (int)round((float)$nota)));
+    }
+
+    /** acadTareaNota: nota de la entrega; sin entrega y vencida = 0; si no, pendiente. */
+    public static function nota_tarea(?float $nota, bool $entregada, int $limite, int $ahora): ?float {
+        if ($entregada && $nota !== null) {
+            return $nota;
+        }
+        if (!$entregada && $limite > 0 && $limite < $ahora) {
+            return 0.0;
+        }
+        return null;
+    }
+
+    /** acadEvalNota: nota del intento; cerrada sin presentar = 0; si no, pendiente. */
+    public static function nota_eval(?float $nota, bool $presentada, bool $cerrada): ?float {
+        if ($presentada) {
+            return $nota;
+        }
+        return $cerrada ? 0.0 : null;
+    }
+
+    /**
+     * acadPromTareas / acadPromEvals: sin actividades → null con auto=false (el componente se
+     * escribe a mano); con alguna pendiente → null con auto=true; si no, promedio redondeado.
+     * @return array [valor|null, auto]
+     */
+    public static function promedio(array $notas): array {
+        if (!$notas) {
+            return [null, false];
+        }
+        foreach ($notas as $n) {
+            if ($n === null) {
+                return [null, true];
+            }
+        }
+        return [(int)round(array_sum($notas) / count($notas)), true];
+    }
+
+    /** acadEtapas: tras qué clase toca cada evaluación (n = sesiones del grupo). */
+    public static function etapas(int $sesiones): array {
+        $n = max(1, $sesiones);
+        $out = [];
+        foreach (self::ETAPAS as $p) {
+            $out[] = ['pct' => $p, 'tras' => max(1, (int)round($n * $p / 100))];
+        }
+        return $out;
+    }
+
+    public static function validar_etapa(int $etapa): void {
+        if (!in_array($etapa, self::ETAPAS, true)) {
+            throw new regla_exception('etapa', 'La etapa debe ser 25, 50, 75 o 100 %');
+        }
+    }
+
+    /** acadResponderEval: no se responde cerrada; una presentación por alumno. */
+    public static function validar_presentar(bool $abierta, bool $yapresentada): void {
+        if (!$abierta) {
+            throw new regla_exception('eval_cerrada', 'La evaluación está cerrada');
+        }
+        if ($yapresentada) {
+            throw new regla_exception('eval_ya_presentada', 'Ya la presentaste');
+        }
+    }
+
+    /**
+     * Transiciones de un módulo de contenido (acadModSet, 5.11):
+     * docente: borrador|devuelto → enviado; académico: enviado → aprobado | devuelto (con nota).
+     */
+    public static function validar_transicion_modulo(string $de, string $a, string $rol, bool $esdocente, string $nota): void {
+        $ok = false;
+        if ($a === 'enviado') {
+            $ok = in_array($de, ['borrador', 'devuelto'], true) && $esdocente;
+            if (!$esdocente) {
+                throw new regla_exception('modulo_permiso', 'Solo un docente envía módulos a revisión');
+            }
+        } else if ($a === 'aprobado' || $a === 'devuelto') {
+            if ($rol !== 'academico') {
+                throw new regla_exception('modulo_permiso', 'Solo Académico aprueba o devuelve módulos');
+            }
+            $ok = $de === 'enviado';
+            if ($a === 'devuelto' && trim($nota) === '') {
+                throw new regla_exception('modulo_nota', 'Escribe qué debe corregir el docente');
+            }
+        }
+        if (!$ok) {
+            throw new regla_exception('modulo_estado', 'No se puede pasar de «' . $de . '» a «' . $a . '»');
+        }
+    }
+
+    /** Solo se edita un módulo en borrador o devuelto. */
+    public static function puede_editar_modulo(string $estado): bool {
+        return in_array($estado, ['borrador', 'devuelto'], true);
+    }
+}

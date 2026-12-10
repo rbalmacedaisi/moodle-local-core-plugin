@@ -1703,3 +1703,5 @@ $string['grupomakro_core:manage_absence_cases'] = 'Gestionar los casos de seguim
 $string['grupomakro_core:supervise_absence_cases'] = 'Supervisar el seguimiento de inasistencias (indicadores)';
 $string['event_absence_case_logged'] = 'Gestión registrada en un caso de inasistencia';
 $string['grupomakro_core:academico_api'] = 'API ISI: registros académicos (v332)';
+$string['grupomakro_core:aula_actuar_como'] = 'Aula v332: actuar como otro usuario (servicio de la API ISI)';
+$string['grupomakro_core:aula_aprobar_modulos'] = 'Aula v332: aprobar o devolver módulos de contenido';

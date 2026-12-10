@@ -5265,5 +5265,64 @@ if ($oldversion < 20261001093) {
     require_once(__DIR__ . '/upgrade_academico.php');
     local_grupomakro_core_upgrade_academico($oldversion, $dbman);
 
+    if ($oldversion < 20261210050) {
+        $dbman = $DB->get_manager();
+
+        $table = new xmldb_table('gmk_portales_chat');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('sala', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('senderid', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('sendertype', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('sendername', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('body', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+        $table->add_field('deleted', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('sala_id', XMLDB_INDEX_NOTUNIQUE, ['sala', 'id']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('gmk_portales_biblio');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('titulo', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('tipo', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'libro');
+        $table->add_field('ref', XMLDB_TYPE_TEXT, null, null, null, null, null);
+        $table->add_field('prog', XMLDB_TYPE_CHAR, '100', null, null, null, null);
+        $table->add_field('autorid', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('autortype', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('autorname', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('deleted', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('deletedby', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('prog_deleted', XMLDB_INDEX_NOTUNIQUE, ['prog', 'deleted']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 20261210050, 'local', 'grupomakro_core');
+    }
+
+    // 20261210070 · Aula v332 (hilo H7): tareas, evaluaciones por etapa y módulos de
+    // contenido de la v332 sobre mod_assign/mod_quiz. Tablas nuevas gmk_aula_*; no
+    // toca tablas existentes. Siembra los 46 módulos de la v332 como borradores.
+    if ($oldversion < 20261210070) {
+        $xml = $CFG->dirroot . '/local/grupomakro_core/db/install.xml';
+        foreach (['gmk_aula_tarea', 'gmk_aula_eval', 'gmk_aula_modulo', 'gmk_aula_modulo_log', 'gmk_aula_pregunta'] as $t) {
+            if (!$dbman->table_exists($t)) {
+                $dbman->install_one_table_from_xmldb_file($xml, $t);
+            }
+        }
+        \local_grupomakro_core\aula\modulos::sembrar();
+        upgrade_plugin_savepoint(true, 20261210070, 'local', 'grupomakro_core');
+    }
+
+    // 20261210071 · Aula v332 (H7): WS local_grupomakro_aula_bbb_entrar (sin cambios de tablas).
+    if ($oldversion < 20261210071) {
+        upgrade_plugin_savepoint(true, 20261210071, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

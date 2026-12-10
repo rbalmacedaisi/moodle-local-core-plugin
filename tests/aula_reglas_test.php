@@ -1,0 +1,100 @@
+<?php
+// This file is part of local_grupomakro_core. Aula virtual v332 (hilo H7).
+// Una prueba por regla de la v332 portada (doc 86 §5.7 y §5.11).
+
+namespace local_grupomakro_core;
+
+use local_grupomakro_core\aula\reglas;
+use local_grupomakro_core\aula\regla_exception;
+
+/**
+ * @covers \local_grupomakro_core\aula\reglas
+ */
+final class aula_reglas_test extends \basic_testcase {
+
+    private function falla(callable $fn, string $codigo): void {
+        try {
+            $fn();
+            $this->fail('Se esperaba la regla ' . $codigo);
+        } catch (regla_exception $e) {
+            $this->assertSame($codigo, $e->codigo);
+        }
+    }
+
+    public function test_tarea_nueva_exige_titulo_y_fecha_no_vencida(): void {
+        $this->falla(fn() => reglas::validar_tarea_nueva('', '2026-12-20', '2026-12-10'), 'tarea_datos');
+        $this->falla(fn() => reglas::validar_tarea_nueva('T', '', '2026-12-10'), 'tarea_datos');
+        $this->falla(fn() => reglas::validar_tarea_nueva('T', '2026-12-09', '2026-12-10'), 'tarea_vencida');
+        reglas::validar_tarea_nueva('T', '2026-12-10', '2026-12-10'); // hoy vale.
+        $this->assertTrue(true);
+    }
+
+    public function test_contar_palabras_como_la_v332(): void {
+        $this->assertSame(0, reglas::contar_palabras('   '));
+        $this->assertSame(3, reglas::contar_palabras('uno  dos tres'));
+        $this->assertSame(4, reglas::contar_palabras('<p>uno dos</p><p>tres&nbsp;cuatro</p>'));
+    }
+
+    public function test_entrega_minimo_palabras_una_vez_y_en_plazo(): void {
+        $txt = str_repeat('palabra ', 80);
+        $this->falla(fn() => reglas::validar_entrega('pocas palabras', false, 0, 0, 80), 'tarea_palabras');
+        $this->falla(fn() => reglas::validar_entrega($txt, true, 0, 0, 80), 'tarea_ya_entregada');
+        $this->falla(fn() => reglas::validar_entrega($txt, false, 100, 101, 80), 'tarea_fuera_plazo');
+        reglas::validar_entrega($txt, false, 100, 100, 80);
+        $this->assertTrue(true);
+    }
+
+    public function test_nota_tarea_no_entregada_vencida_es_cero(): void {
+        $this->assertSame(0.0, reglas::nota_tarea(null, false, 100, 200));
+        $this->assertNull(reglas::nota_tarea(null, false, 300, 200));
+        $this->assertNull(reglas::nota_tarea(null, true, 100, 200));
+        $this->assertSame(85.0, reglas::nota_tarea(85.0, true, 100, 200));
+    }
+
+    public function test_nota_eval_cerrada_sin_presentar_es_cero(): void {
+        $this->assertSame(0.0, reglas::nota_eval(null, false, true));
+        $this->assertNull(reglas::nota_eval(null, false, false));
+        $this->assertSame(70.0, reglas::nota_eval(70.0, true, true));
+    }
+
+    public function test_promedio_componente(): void {
+        $this->assertSame([null, false], reglas::promedio([]));
+        $this->assertSame([null, true], reglas::promedio([80.0, null]));
+        $this->assertSame([75, true], reglas::promedio([70.0, 80.0]));
+        $this->assertSame([67, true], reglas::promedio([100.0, 100.0, 0.0]));
+    }
+
+    public function test_nota_normalizada_0_100(): void {
+        $this->assertSame(100, reglas::normalizar_nota(130));
+        $this->assertSame(0, reglas::normalizar_nota(-4));
+        $this->assertSame(87, reglas::normalizar_nota('86.6'));
+        $this->assertNull(reglas::normalizar_nota(''));
+    }
+
+    public function test_etapas_25_50_75_100(): void {
+        $this->assertSame([['pct' => 25, 'tras' => 2], ['pct' => 50, 'tras' => 4], ['pct' => 75, 'tras' => 5], ['pct' => 100, 'tras' => 7]],
+            reglas::etapas(7));
+        $this->falla(fn() => reglas::validar_etapa(30), 'etapa');
+    }
+
+    public function test_presentar_una_vez_y_abierta(): void {
+        $this->falla(fn() => reglas::validar_presentar(false, false), 'eval_cerrada');
+        $this->falla(fn() => reglas::validar_presentar(true, true), 'eval_ya_presentada');
+        reglas::validar_presentar(true, false);
+        $this->assertTrue(true);
+    }
+
+    public function test_flujo_de_modulos(): void {
+        reglas::validar_transicion_modulo('borrador', 'enviado', 'docente', true, '');
+        reglas::validar_transicion_modulo('devuelto', 'enviado', 'docente', true, '');
+        reglas::validar_transicion_modulo('enviado', 'aprobado', 'academico', false, '');
+        reglas::validar_transicion_modulo('enviado', 'devuelto', 'academico', false, 'corrige el bloque 2');
+        $this->falla(fn() => reglas::validar_transicion_modulo('borrador', 'enviado', 'alumno', false, ''), 'modulo_permiso');
+        $this->falla(fn() => reglas::validar_transicion_modulo('enviado', 'aprobado', 'docente', true, ''), 'modulo_permiso');
+        $this->falla(fn() => reglas::validar_transicion_modulo('enviado', 'devuelto', 'academico', false, ''), 'modulo_nota');
+        $this->falla(fn() => reglas::validar_transicion_modulo('aprobado', 'enviado', 'docente', true, ''), 'modulo_estado');
+        $this->falla(fn() => reglas::validar_transicion_modulo('borrador', 'aprobado', 'academico', false, ''), 'modulo_estado');
+        $this->assertTrue(reglas::puede_editar_modulo('devuelto'));
+        $this->assertFalse(reglas::puede_editar_modulo('enviado'));
+    }
+}

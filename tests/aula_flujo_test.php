@@ -1,0 +1,284 @@
+<?php
+// This file is part of local_grupomakro_core. Aula virtual v332 (hilo H7).
+// Flujo completo sobre el motor real de Moodle: tareas, evaluaciones, contenido,
+// componentes de nota y módulos de contenido con su banco de preguntas.
+
+namespace local_grupomakro_core;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+
+use local_grupomakro_core\aula\actor;
+use local_grupomakro_core\aula\componentes;
+use local_grupomakro_core\aula\contenido;
+use local_grupomakro_core\aula\cuestionario;
+use local_grupomakro_core\aula\modulos;
+use local_grupomakro_core\aula\regla_exception;
+use local_grupomakro_core\aula\tarea;
+
+/**
+ * @covers \local_grupomakro_core\aula\tarea
+ * @covers \local_grupomakro_core\aula\cuestionario
+ * @covers \local_grupomakro_core\aula\componentes
+ * @covers \local_grupomakro_core\aula\contenido
+ * @covers \local_grupomakro_core\aula\modulos
+ * @runTestsInSeparateProcesses
+ */
+final class aula_flujo_test extends \advanced_testcase {
+
+    /** @var \stdClass */
+    private $course, $doc, $doc2, $al1, $al2, $ajeno, $clase;
+
+    protected function setUp(): void {
+        global $DB;
+        parent::setUp();
+        $this->resetAfterTest();
+        // Moodle 4.5 (este entorno de pruebas) avisa de campos que la creación existente de
+        // actividades del plugin no llena y que Moodle 4.0 (producción) no pide. Se ignoran
+        // solo esos avisos fuera del código del aula; en classes/aula siguen fallando.
+        $previo = null;
+        $previo = set_error_handler(function($no, $str, $file = '', $line = 0) use (&$previo) {
+            if ($no === E_WARNING && strpos($str, 'Undefined property') !== false && strpos($file, '/classes/aula/') === false
+                    && (strpos($file, '/mod/') !== false || strpos($file, '/course/modlib.php') !== false)) {
+                return true;
+            }
+            return $previo ? $previo($no, $str, $file, $line) : false;
+        });
+        $this->setAdminUser(); // La API ISI llega con su usuario de servicio.
+        $gen = $this->getDataGenerator();
+        $this->course = $gen->create_course(['numsections' => 2]);
+        foreach (['doc', 'doc2', 'al1', 'al2', 'ajeno'] as $u) {
+            $this->$u = $gen->create_user(['firstname' => $u]);
+            $gen->enrol_user($this->$u->id, $this->course->id, 'student');
+        }
+        $g = $gen->create_group(['courseid' => $this->course->id]);
+        $gen->create_group_member(['groupid' => $g->id, 'userid' => $this->al1->id]);
+        $gen->create_group_member(['groupid' => $g->id, 'userid' => $this->al2->id]);
+        $gen->create_group_member(['groupid' => $g->id, 'userid' => $this->doc->id]);
+        $sec = $DB->get_record('course_sections', ['course' => $this->course->id, 'section' => 1]);
+        $id = $DB->insert_record('gmk_class', (object)[
+            'name' => 'FIS-A', 'type' => 1, 'learningplanid' => 0, 'periodid' => 0, 'courseid' => 0,
+            'instructorid' => $this->doc->id, 'inittime' => '08:00', 'endtime' => '10:00', 'classdays' => '1/0/0/0/0/0/0',
+            'corecourseid' => $this->course->id, 'groupid' => $g->id, 'coursesectionid' => $sec->id,
+            'usermodified' => 2, 'timecreated' => time(), 'timemodified' => time(), 'closed' => 0,
+        ]);
+        $this->clase = $DB->get_record('gmk_class', ['id' => $id]);
+        // Como en producción: la sección del grupo solo la ven los miembros del grupo.
+        $DB->set_field('course_sections', 'availability',
+            json_encode(['op' => '&', 'c' => [['type' => 'group', 'id' => (int)$g->id]], 'showc' => [false]]), ['id' => $sec->id]);
+        rebuild_course_cache($this->course->id, true);
+    }
+
+    private function falla(callable $fn, string $codigo): void {
+        try {
+            $fn();
+            $this->fail('Se esperaba la regla ' . $codigo);
+        } catch (regla_exception $e) {
+            $this->assertSame($codigo, $e->codigo, $e->getMessage());
+        }
+    }
+
+    private function a(\stdClass $u, string $rol = ''): actor {
+        return new actor((int)$u->id, $rol);
+    }
+
+    private function hoy(int $dias = 0): string {
+        return date('Y-m-d', time() + $dias * DAYSECS);
+    }
+
+    public function test_tareas_reglas_v332(): void {
+        $cid = (int)$this->clase->id;
+        $this->falla(fn() => tarea::crear($this->a($this->doc2), $cid, 'T1', $this->hoy(3)), 'no_es_tuyo');
+        $this->falla(fn() => tarea::crear($this->a($this->doc), $cid, 'T1', $this->hoy(-1)), 'tarea_vencida');
+        $cmid = tarea::crear($this->a($this->doc), $cid, 'Investigación', $this->hoy(3), '<p>Ley de Boyle</p>')['cmid'];
+
+        $lista = tarea::listar($this->a($this->doc), $cid);
+        $this->assertCount(1, $lista);
+        $this->assertSame(80, $lista[0]['minPalabras']);
+        $this->assertSame(2, $lista[0]['alumnos']);
+
+        $txt = str_repeat('presión ', 85);
+        $this->falla(fn() => tarea::entregar($this->a($this->ajeno), $cid, $cmid, $txt), 'no_es_tu_grupo');
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $cmid, 'muy corto'), 'tarea_palabras');
+        tarea::entregar($this->a($this->al1), $cid, $cmid, $txt, [['nombre' => 'calculo.txt', 'contenido' => base64_encode('P1V1=P2V2')]]);
+        // El observador existente assign_submission_created busca el assign con el id equivocado
+        // (objectid es la entrega, no la tarea) y deja un debugging(); no es del aula.
+        $this->resetDebugging();
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $cmid, $txt), 'tarea_ya_entregada');
+
+        $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
+        $this->assertTrue($mia['entregada']);
+        $this->assertSame(85, $mia['palabras']);
+        $this->assertCount(1, $mia['archivos']);
+        $this->assertStringContainsString('/webservice/pluginfile.php/', $mia['archivos'][0]['url']);
+
+        $this->falla(fn() => tarea::calificar($this->a($this->doc2), $cid, $cmid, $this->al1->id, 90), 'no_es_tuyo');
+        $this->falla(fn() => tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al2->id, 90), 'sin_entrega');
+        tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, 130, 'Bien');
+        $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
+        $this->assertEquals(100, $mia['nota']);
+
+        $det = tarea::detalle($this->a($this->doc), $cid, $cmid);
+        $this->assertCount(2, $det['filas']);
+
+        // Componentes: al1 = 100; al2 pendiente hasta que venza; vencida sin entregar = 0.
+        $c = componentes::de_clase($this->a($this->doc), $cid);
+        $porid = array_column($c['alumnos'], null, 'userid');
+        $this->assertSame(100, $porid[$this->al1->id]['tareas']);
+        $this->assertNull($porid[$this->al2->id]['tareas']);
+        $this->assertNull($porid[$this->al1->id]['pruebas']);
+        $this->assertFalse($porid[$this->al1->id]['auto']['pruebas']);
+        $c = componentes::de_clase($this->a($this->doc), $cid, time() + 5 * DAYSECS);
+        $porid = array_column($c['alumnos'], null, 'userid');
+        $this->assertSame(0, $porid[$this->al2->id]['tareas']);
+    }
+
+    public function test_evaluacion_con_preguntas_propias(): void {
+        $cid = (int)$this->clase->id;
+        $this->falla(fn() => cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 30, 'preguntas' => [['q' => 'x', 'options' => ['a', 'b'], 'answer' => 0]]]), 'etapa');
+        $this->falla(fn() => cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 25]), 'eval_sin_preguntas');
+        $r = cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 25, 'titulo' => 'Parcial 1', 'preguntas' => [
+            ['q' => '¿Cuántas ata a 10 m?', 'options' => ['1 ata', '2 ata', '3 ata'], 'answer' => 1],
+            ['q' => '¿Cuántas ata a 20 m?', 'options' => ['1 ata', '2 ata', '3 ata'], 'answer' => 2],
+        ]]);
+        $cmid = $r['cmid'];
+        $this->assertSame(2, $r['preguntas']);
+
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->ajeno), $cid, $cmid), 'no_es_tu_grupo');
+        $it = cuestionario::iniciar($this->a($this->al1), $cid, $cmid);
+        $this->assertCount(2, $it['preguntas']);
+        $this->assertFalse($it['conRevision']);
+        $this->assertSame('multichoice', $it['preguntas'][0]['tipo']);
+        $this->assertCount(3, $it['preguntas'][0]['opciones']);
+        // Retomar devuelve el mismo intento.
+        $this->assertSame($it['intentoId'], cuestionario::iniciar($this->a($this->al1), $cid, $cmid)['intentoId']);
+
+        // Responde la 1 bien y la 2 mal: busca la opción por su texto (el orden se baraja).
+        $resp = [];
+        foreach ($it['preguntas'] as $p) {
+            $quiere = strpos($p['texto'], '10 m') !== false ? '2 ata' : '1 ata';
+            foreach ($p['opciones'] as $o) {
+                if (strip_tags($o['texto']) === $quiere) {
+                    $resp[$p['slot']] = $o['valor'];
+                }
+            }
+        }
+        $this->assertCount(2, $resp);
+        $this->falla(fn() => cuestionario::guardar($this->a($this->al2), $it['intentoId'], $resp), 'intento');
+        $g = cuestionario::guardar($this->a($this->al1), $it['intentoId'], $resp);
+        $this->assertSame('inprogress', $g['estado']);
+        $re = cuestionario::intento($this->a($this->al1), $it['intentoId']);
+        $this->assertNotNull($re['preguntas'][0]['respuesta']);
+        $g = cuestionario::guardar($this->a($this->al1), $it['intentoId'], [], true);
+        $this->assertSame('finished', $g['estado']);
+        $this->assertEquals(50, $g['nota']);
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->al1), $cid, $cmid), 'eval_ya_presentada');
+
+        // al2 abre y no envía; al cerrar se envía como está.
+        cuestionario::iniciar($this->a($this->al2), $cid, $cmid);
+        $this->falla(fn() => cuestionario::cerrar($this->a($this->doc2), $cid, $cmid), 'no_es_tuyo');
+        $cerr = cuestionario::cerrar($this->a($this->doc), $cid, $cmid);
+        $this->assertSame(1, $cerr['intentosEnviados']);
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->al2), $cid, $cmid), 'eval_cerrada');
+
+        // Tras el cierre el alumno ve la corrección.
+        $rev = cuestionario::intento($this->a($this->al1), $it['intentoId']);
+        $this->assertTrue($rev['conRevision']);
+        $this->assertNotSame('', $rev['preguntas'][0]['revision']['respuestaCorrecta']);
+
+        $lista = cuestionario::listar($this->a($this->doc), $cid);
+        $this->assertSame(25, $lista[0]['etapa']);
+        $this->assertFalse($lista[0]['abierta']);
+        $c = componentes::de_clase($this->a($this->doc), $cid);
+        $porid = array_column($c['alumnos'], null, 'userid');
+        $this->assertSame(50, $porid[$this->al1->id]['pruebas']);
+        $this->assertSame(0, $porid[$this->al2->id]['pruebas']);
+    }
+
+    public function test_contenido_como_datos(): void {
+        $gen = $this->getDataGenerator();
+        $page = $gen->create_module('page', ['course' => $this->course->id, 'section' => 1, 'name' => 'Ley de Boyle',
+            'content' => '<p>P1·V1 = P2·V2</p>']);
+        $url = $gen->create_module('url', ['course' => $this->course->id, 'section' => 0, 'externalurl' => 'https://isi.edu.pa']);
+        $arbol = contenido::arbol($this->a($this->al1), (int)$this->clase->id);
+        $this->assertSame('alumno', $arbol['rol']);
+        $tipos = [];
+        foreach ($arbol['secciones'] as $s) {
+            foreach ($s['items'] as $i) {
+                $tipos[$i['cmid']] = $i['tipo'];
+            }
+        }
+        $this->assertSame('page', $tipos[$page->cmid]);
+        $this->assertSame('url', $tipos[$url->cmid]);
+        $d = contenido::detalle($this->a($this->al1), (int)$this->clase->id, (int)$page->cmid);
+        $this->assertStringContainsString('P1·V1', $d['html']);
+        $this->falla(fn() => contenido::arbol($this->a($this->ajeno), (int)$this->clase->id), 'no_es_tuyo');
+        $sup = contenido::arbol($this->a($this->ajeno, 'academico'), (int)$this->clase->id);
+        $this->assertSame('supervision', $sup['rol']);
+    }
+
+    public function test_modulos_flujo_y_banco(): void {
+        global $DB;
+        modulos::sembrar();
+        $this->assertSame(46, $DB->count_records('gmk_aula_modulo'));
+        $doc = $this->a($this->doc);
+        $acad = $this->a($this->doc2, 'academico');
+
+        $this->falla(fn() => modulos::guardar($this->a($this->al1), 'FIS-1', ['title' => 'x']), 'modulo_permiso');
+        modulos::guardar($doc, 'FIS-1', ['title' => 'Física del buceo · Boyle', 'prog' => 'HACK']);
+        $m = modulos::obtener($doc, 'FIS-1');
+        $this->assertSame('Física del buceo · Boyle', $m['titulo']);
+        $this->assertSame('BUC', $m['prog']);
+
+        modulos::cambiar_estado($doc, 'FIS-1', 'enviado');
+        $this->falla(fn() => modulos::guardar($doc, 'FIS-1', ['title' => 'y']), 'modulo_estado');
+        $this->falla(fn() => modulos::cambiar_estado($doc, 'FIS-1', 'aprobado'), 'modulo_permiso');
+        $this->falla(fn() => modulos::cambiar_estado($acad, 'FIS-1', 'devuelto'), 'modulo_nota');
+        modulos::cambiar_estado($acad, 'FIS-1', 'devuelto', 'Falta el ejemplo de Panamá');
+        $av = modulos::avisos($doc, true);
+        $this->assertSame('Falta el ejemplo de Panamá', $av[0]['nota']);
+        $this->assertTrue(modulos::avisos($doc)[0]['visto']);
+
+        modulos::cambiar_estado($doc, 'FIS-1', 'enviado');
+        $this->falla(fn() => modulos::cambiar_estado($acad, 'FIS-1', 'aprobado'), 'modulo_curso');
+        modulos::vincular_curso($acad, 'FIS-1', (int)$this->course->id);
+        $r = modulos::cambiar_estado($acad, 'FIS-1', 'aprobado');
+        $def = json_decode($DB->get_field('gmk_aula_modulo', 'definicion', ['clave' => 'FIS-1']), true);
+        $this->assertSame(count($def['test']), $r['banco']['creadas']);
+        // Aprobar de nuevo no duplica (hash).
+        $m = $DB->get_record('gmk_aula_modulo', ['clave' => 'FIS-1']);
+        $this->assertSame(0, modulos::sincronizar_banco($m, $this->doc2->id)['creadas']);
+
+        // El autor es quien envió; el alumno ve el módulo publicado sin las respuestas.
+        $this->assertSame(fullname($this->doc), modulos::obtener($acad, 'FIS-1')['autor']);
+        $pub = modulos::obtener($this->a($this->al1), 'FIS-1');
+        $this->assertArrayNotHasKey('answer', $pub['definicion']['test'][0]);
+        $this->falla(fn() => modulos::obtener($this->a($this->al1), 'SIO-1'), 'modulo_no_publicado');
+        $this->assertCount(1, modulos::listar($this->a($this->al1)));
+
+        // Evaluación del banco de la materia.
+        $banco = modulos::banco_de_clase($this->clase);
+        $this->assertGreaterThan(3, count($banco));
+        $e = cuestionario::crear($doc, (int)$this->clase->id, ['etapa' => 50, 'fuente' => 'banco', 'n' => 3]);
+        $this->assertSame(3, $e['preguntas']);
+        $it = cuestionario::iniciar($this->a($this->al2), (int)$this->clase->id, $e['cmid']);
+        $this->assertCount(3, $it['preguntas']);
+        $this->assertCount(4, $it['preguntas'][0]['opciones']);
+        $this->assertCount(4, modulos::historial('FIS-1') ? array_slice(modulos::historial('FIS-1'), 0, 4) : []);
+    }
+
+    public function test_ws_actua_como_usuario_v332(): void {
+        $r = \local_grupomakro_core\external\aula\api::mis_grupos($this->doc->id, 'docente');
+        $d = json_decode($r['datos'], true);
+        $this->assertSame('FIS-A', $d[0]['nombre']);
+        $this->assertSame('docente', $d[0]['como']);
+        $r = \local_grupomakro_core\external\aula\api::mis_grupos($this->al1->id, 'alumno');
+        $this->assertSame('alumno', json_decode($r['datos'], true)[0]['como']);
+        // Un usuario sin la capacidad no puede actuar como otro.
+        $this->setUser($this->al1);
+        $this->expectException(\required_capability_exception::class);
+        \local_grupomakro_core\external\aula\api::mis_grupos($this->al2->id, 'docente');
+    }
+}
