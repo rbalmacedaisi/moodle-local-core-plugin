@@ -968,8 +968,8 @@
         <FIELD NAME="name"                 TYPE="char"     LENGTH="255" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="description"          TYPE="text"     LENGTH="long"                 SEQUENCE="false"/>
         <FIELD NAME="orientation"          TYPE="char"     LENGTH="20"  NOTNULL="true" DEFAULT="landscape" SEQUENCE="false"/>
-        <FIELD NAME="width_mm"             TYPE="number"   LENGTH="6,2" NOTNULL="true" DEFAULT="297" SEQUENCE="false"/>
-        <FIELD NAME="height_mm"            TYPE="number"   LENGTH="6,2" NOTNULL="true" DEFAULT="210" SEQUENCE="false"/>
+        <FIELD NAME="width_mm"             TYPE="number"   LENGTH="6" DECIMALS="2" NOTNULL="true" DEFAULT="297" SEQUENCE="false"/>
+        <FIELD NAME="height_mm"            TYPE="number"   LENGTH="6" DECIMALS="2" NOTNULL="true" DEFAULT="210" SEQUENCE="false"/>
         <FIELD NAME="background_fileid"    TYPE="int"      LENGTH="10"                  DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="background_filename"  TYPE="char"     LENGTH="255"                 SEQUENCE="false"/>
         <FIELD NAME="background_mimetype"  TYPE="char"     LENGTH="100"                 SEQUENCE="false"/>
@@ -999,7 +999,7 @@
         <FIELD NAME="y_mm"          TYPE="number" LENGTH="7,2"  NOTNULL="true" DEFAULT="20" SEQUENCE="false"/>
         <FIELD NAME="width_mm"      TYPE="number" LENGTH="7,2"  NOTNULL="true" DEFAULT="80" SEQUENCE="false"/>
         <FIELD NAME="height_mm"     TYPE="number" LENGTH="7,2"  NOTNULL="true" DEFAULT="12" SEQUENCE="false"/>
-        <FIELD NAME="rotation"      TYPE="number" LENGTH="6,2"  NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="rotation"      TYPE="number" LENGTH="6" DECIMALS="2"  NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="font_family"   TYPE="char"   LENGTH="80"   NOTNULL="true" DEFAULT="helvetica" SEQUENCE="false"/>
         <FIELD NAME="font_size"     TYPE="number" LENGTH="5,2"  NOTNULL="true" DEFAULT="14" SEQUENCE="false"/>
         <FIELD NAME="font_weight"   TYPE="char"   LENGTH="20"   NOTNULL="true" DEFAULT="normal" SEQUENCE="false"/>
