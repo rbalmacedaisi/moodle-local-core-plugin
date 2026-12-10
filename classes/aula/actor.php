@@ -31,11 +31,12 @@ class actor {
         global $USER;
         $sys = \context_system::instance();
         $esservicio = has_capability('local/grupomakro_core:aula_actuar_como', $sys);
-        if ($esservicio && $actorid > 0) {
-            if (!\core_user::get_user($actorid)) {
+        if ($esservicio) {
+            // Personal de la v332 sin usuario en Moodle (Académico, Gerencia): actúa el servicio con su rol.
+            if ($actorid > 0 && !\core_user::get_user($actorid)) {
                 throw new regla_exception('actor', 'El usuario que actúa no existe en Moodle');
             }
-            return new actor($actorid, clean_param($rol, PARAM_ALPHANUMEXT));
+            return new actor($actorid > 0 ? $actorid : (int)$USER->id, clean_param($rol, PARAM_ALPHANUMEXT));
         }
         if ($actorid > 0 && (int)$actorid !== (int)$USER->id) {
             throw new \required_capability_exception($sys, 'local/grupomakro_core:aula_actuar_como', 'nopermissions', '');
