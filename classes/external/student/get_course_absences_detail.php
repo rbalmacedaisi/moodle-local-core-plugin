@@ -96,8 +96,9 @@ class get_course_absences_detail extends external_api
         $totalAbsences = 0;
 
         // Resolve every class this student has been associated with for the
-        // given course (both legacy "courseid" and modern "corecourseid" are
-        // accepted by gmk_class — check both).
+        // given Moodle course. Match on corecourseid only: gmk_class.courseid is a
+        // local_learning_courses id, and matching it against a Moodle course id
+        // pulled in unrelated classes whose plan-course id happened to be equal.
         $classes = $DB->get_records_sql(
             "SELECT DISTINCT c.id, c.name, c.corecourseid, c.courseid, c.groupid,
                     c.periodid, c.learningplanid, c.attendancemoduleid, c.is_module,
@@ -105,10 +106,10 @@ class get_course_absences_detail extends external_api
                     CONCAT(COALESCE(u.firstname, ''), ' ', COALESCE(u.lastname, '')) AS instructorname
                FROM {gmk_class} c
           LEFT JOIN {user} u ON u.id = c.instructorid
-              WHERE (c.corecourseid = :ccid OR c.courseid = :ccid2)
+              WHERE c.corecourseid = :ccid
                 AND c.gradecategoryid > 0
            ORDER BY c.is_module ASC, c.initdate DESC, c.id DESC",
-            ['ccid' => $coreCourseId, 'ccid2' => $coreCourseId]
+            ['ccid' => $coreCourseId]
         );
 
         foreach ($classes as $class) {
