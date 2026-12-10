@@ -148,6 +148,11 @@ class enroll_module {
 
         // ── 1b. Payment gate: require a paid invoice request ────────────────────
         $paidRequest = null;
+        // La practica profesional no se factura como modulo (pedido de Ramiro, 2026-12-10):
+        // se inscribe directo, sin solicitud pagada.
+        if (\local_grupomakro_core\module_grading::is_practice_course($coreCourseId)) {
+            $bypassPayment = true;
+        }
         if (!$bypassPayment) {
             $paidRequest = \local_grupomakro_core\local\module_invoice_manager::find_paid_for_user_course(
                 $userId,

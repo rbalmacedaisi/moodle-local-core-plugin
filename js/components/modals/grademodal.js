@@ -3453,6 +3453,23 @@ Vue.component('grademodal', {
                 return;
             }
 
+            // Practica profesional: no genera factura, se inscribe directo.
+            if (course && Number(course.module_no_invoice) === 1) {
+                const direct = await window.Swal.fire({
+                    title: 'Inscribir en módulo',
+                    html: '¿Inscribir al estudiante en el módulo de <b>' + (course.coursename || '') + '</b>?<br>'
+                        + '<small class="grey--text">La práctica profesional no genera factura.</small>',
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, inscribir',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#4CAF50',
+                });
+                if (!direct.isConfirmed) return;
+                await this._enrollAfterPaid(course, null);
+                return;
+            }
+
             // Otherwise prompt the academic to choose the module type (TC vs ME).
             const typeResult = await window.Swal.fire({
                 title: 'Solicitar módulo',

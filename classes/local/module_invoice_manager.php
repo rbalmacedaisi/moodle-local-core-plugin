@@ -81,6 +81,15 @@ class module_invoice_manager {
             return ['ok' => false, 'error' => 'Tipo de módulo inválido.', 'request' => null];
         }
 
+        // La practica profesional no genera factura de modulo: se inscribe directo.
+        if (\local_grupomakro_core\module_grading::is_practice_course($corecourseid)) {
+            return [
+                'ok'      => false,
+                'error'   => 'La práctica profesional no genera factura. Inscriba al estudiante directamente en el módulo.',
+                'request' => null,
+            ];
+        }
+
         // Validate user and course.
         $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0], 'id,firstname,lastname,email', MUST_EXIST);
         $course = $DB->get_record('course', ['id' => $corecourseid], 'id,fullname,shortname', MUST_EXIST);

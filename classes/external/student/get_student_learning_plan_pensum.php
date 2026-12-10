@@ -933,6 +933,9 @@ class get_student_learning_plan_pensum extends external_api
                 $userPensumCourse->gradesource = $gradesource;
                 $userPensumCourse->is_module = $isModuleGrade ? 1 : 0;
                 $userPensumCourse->module_classid = $activeModuleByCoreCourseId[$courseidkey] ?? 0;
+                // Practica profesional: el modulo se inscribe sin factura.
+                $userPensumCourse->module_no_invoice =
+                    \local_grupomakro_core\module_grading::is_practice_course($courseidkey) ? 1 : 0;
 
                 // Regular (non-module) class the student is actively enrolled in for this
                 // subject. Prefer the class stored on the progress row; fall back to the
