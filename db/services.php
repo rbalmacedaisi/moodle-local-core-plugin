@@ -2581,3 +2581,6 @@ $functions = array(
         'ajax'        => true,
     ),
 );
+
+// H6 · Académico y Registros v332.
+$functions = array_merge($functions, require(__DIR__ . '/services_academico.php'));

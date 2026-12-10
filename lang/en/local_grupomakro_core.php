@@ -1696,3 +1696,4 @@ $string['absence_cases_title'] = 'Absence follow-up';
 $string['grupomakro_core:manage_absence_cases'] = 'Manage absence follow-up cases';
 $string['grupomakro_core:supervise_absence_cases'] = 'Supervise absence follow-up (indicators)';
 $string['event_absence_case_logged'] = 'Action logged on an absence case';
+$string['grupomakro_core:academico_api'] = 'ISI API: academic records (v332)';

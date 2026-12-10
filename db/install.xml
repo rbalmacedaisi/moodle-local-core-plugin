@@ -2538,5 +2538,161 @@
       </INDEXES>
     </TABLE>
 
+    <TABLE NAME="gmk_academico_materia" COMMENT="H6 v332: Catálogo de materias de la v332 (9 programas, 175 materias) confirmado por Ramiro vía H1, enlazado a course.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="prog" TYPE="char" LENGTH="16" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="code" TYPE="char" LENGTH="32" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="nombre" TYPE="char" LENGTH="255" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="learningplanid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="k" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="bim" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="tipo" TYPE="char" LENGTH="16" NOTNULL="true" DEFAULT="tecnica" SEQUENCE="false"/>
+        <FIELD NAME="origen" TYPE="char" LENGTH="16" NOTNULL="true" DEFAULT="meduca" SEQUENCE="false"/>
+        <FIELD NAME="hof" TYPE="int" LENGTH="6" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="pre" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="datos" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="activo" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="1" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="progcode_uix" UNIQUE="true" FIELDS="prog,code"/>
+        <INDEX NAME="course_idx" UNIQUE="false" FIELDS="courseid"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="gmk_academico_grupo" COMMENT="H6 v332: Datos v332 del grupo que gmk_class no tiene (jornada, día, bloque, cupo, notas manuales, retirados).">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="classid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="prog" TYPE="char" LENGTH="16" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="jor" TYPE="char" LENGTH="1" NOTNULL="true" DEFAULT="D" SEQUENCE="false"/>
+        <FIELD NAME="dia" TYPE="char" LENGTH="1" NOTNULL="true" DEFAULT="L" SEQUENCE="false"/>
+        <FIELD NAME="bloque" TYPE="char" LENGTH="8" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="cupo" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="30" SEQUENCE="false"/>
+        <FIELD NAME="estado" TYPE="char" LENGTH="16" NOTNULL="true" DEFAULT="abierto" SEQUENCE="false"/>
+        <FIELD NAME="notas" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="retirados" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="datos" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="usermodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="class_uix" UNIQUE="true" FIELDS="classid"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="gmk_academico_clase" COMMENT="H6 v332: Clase en cinco fases (una fila por sesión dictada) con su huella.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="classid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="fecha" TYPE="char" LENGTH="10" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="n" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="fases" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="asist" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="tema" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="tarde" TYPE="int" LENGTH="6" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="puntual" TYPE="int" LENGTH="1" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="atrasada" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="hash" TYPE="char" LENGTH="64" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="datos" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="classfecha_uix" UNIQUE="true" FIELDS="classid,fecha"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="gmk_academico_acta" COMMENT="H6 v332: Actas numeradas e inmutables: una fila por versión. vigente=0 cuando se invalida (devuelta o reemplazada).">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="classid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="numero" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="version" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="1" SEQUENCE="false"/>
+        <FIELD NAME="estado" TYPE="char" LENGTH="16" NOTNULL="true" DEFAULT="remitida" SEQUENCE="false"/>
+        <FIELD NAME="vigente" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="1" SEQUENCE="false"/>
+        <FIELD NAME="filas" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="hash" TYPE="char" LENGTH="64" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="datos" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="invalidada" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="numero_uix" UNIQUE="true" FIELDS="numero"/>
+        <INDEX NAME="classvig_idx" UNIQUE="false" FIELDS="classid,vigente"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="gmk_academico_doc" COMMENT="H6 v332: Documentos del flujo: excusa, ajuste, reválida (espejo), práctica, excepción, situación, certificación, constancia, pqrs.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="tipo" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="clave" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="classid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="estado" TYPE="char" LENGTH="24" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="datos" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="usermodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="tipoclave_uix" UNIQUE="true" FIELDS="tipo,clave"/>
+        <INDEX NAME="tipouser_idx" UNIQUE="false" FIELDS="tipo,userid"/>
+        <INDEX NAME="tipoclass_idx" UNIQUE="false" FIELDS="tipo,classid"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="gmk_academico_traza" COMMENT="H6 v332: Historial académico del alumno (acadTraza): solo se agrega, nunca se edita ni se borra.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="hecho" TYPE="char" LENGTH="120" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="detalle" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="por" TYPE="char" LENGTH="120" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="ts" TYPE="int" LENGTH="13" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="userts_idx" UNIQUE="false" FIELDS="userid,ts"/>
+      </INDEXES>
+    </TABLE>
+
+    <TABLE NAME="gmk_academico_config" COMMENT="H6 v332: Reglas, bloques, días, ponderación por carrera y delegación a Secretaría (cfg.academico de la v332).">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="clave" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="valor" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="usermodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="clave_uix" UNIQUE="true" FIELDS="clave"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>

@@ -483,3 +483,6 @@ $capabilities = array(
         'archetypes' => array('manager' => CAP_ALLOW),
     ),
 );
+
+// H6 · Académico y Registros v332.
+$capabilities = array_merge($capabilities, require(__DIR__ . '/access_academico.php'));
