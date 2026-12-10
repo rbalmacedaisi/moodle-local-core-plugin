@@ -5261,5 +5261,9 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261001143, 'local', 'grupomakro_core');
     }
 
+    // H6 · Académico y Registros v332 (bloque 20261210020–20261210049).
+    require_once(__DIR__ . '/upgrade_academico.php');
+    local_grupomakro_core_upgrade_academico($oldversion, $dbman);
+
     return true;
 }
