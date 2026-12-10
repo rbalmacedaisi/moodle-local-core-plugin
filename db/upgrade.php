@@ -5275,5 +5275,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210070, 'local', 'grupomakro_core');
     }
 
+    // 20261210071 · Aula v332 (H7): WS local_grupomakro_aula_bbb_entrar (sin cambios de tablas).
+    if ($oldversion < 20261210071) {
+        upgrade_plugin_savepoint(true, 20261210071, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

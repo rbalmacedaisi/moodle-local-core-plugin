@@ -252,4 +252,33 @@ class contenido {
         }
         return $r;
     }
+
+    /**
+     * BigBlueButton (única pantalla externa): estado de la sala y enlace de entrada o de la grabación
+     * para el actor. Se calcula como el propio alumno o docente (nombre y rol en la sala salen de su usuario).
+     */
+    public static function bbb(actor $a, int $classid, int $cmid): array {
+        $clase = base::clase($classid);
+        $esalumno = base::es_alumno($clase, $a->userid);
+        if (!$esalumno && !base::es_docente($clase, $a->userid)) {
+            throw new regla_exception('no_es_tuyo', 'Ese grupo no es tuyo');
+        }
+        $cm = base::cm_de_clase($cmid, 'bigbluebuttonbn', $clase);
+        if ($esalumno && !get_fast_modinfo((int)$clase->corecourseid, $a->userid)->get_cm($cmid)->uservisible) {
+            throw new regla_exception('no_disponible', 'Esta sala todavía no está disponible');
+        }
+        $r = $a->como(function() use ($cm, $clase) {
+            return \local_grupomakro_core\external\activity\get_bbb_module_url::execute((string)$cm->id, (string)$clase->corecourseid);
+        });
+        if (empty($r['BBBInfo'])) {
+            throw new regla_exception('bbb', 'No se pudo consultar la sala: ' . ($r['message'] ?? ''));
+        }
+        $i = json_decode($r['BBBInfo'], true) ?: [];
+        return [
+            'abierta' => !empty($i['opened']), 'cerrada' => !empty($i['closed']), 'enCurso' => !empty($i['running']),
+            'mensaje' => (string)($i['message'] ?? ''), 'abre' => (int)($i['openingtime'] ?? 0),
+            'entrar' => $i['joinUrl'] ?? null, 'grabacion' => $i['recordingUrl'] ?? null,
+            'duracion' => (int)($i['sessionDuration'] ?? 0), 'asistenciaMarcada' => !empty($i['attendanceAlreadyMarked']),
+        ];
+    }
 }

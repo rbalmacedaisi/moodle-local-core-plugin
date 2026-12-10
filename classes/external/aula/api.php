@@ -451,4 +451,22 @@ class api extends external_api {
     public static function modulo_historial_returns(): external_single_structure {
         return self::salida();
     }
+
+    // ---- local_grupomakro_aula_bbb_entrar: BigBlueButton: estado y enlace de entrada del actor
+    public static function bbb_entrar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+            'cmid' => new external_value(PARAM_INT, 'course module'),
+        ] + self::comunes());
+    }
+
+    public static function bbb_entrar($classid, $cmid, $actorid = 0, $rol = ''): array {
+        return self::correr('bbb_entrar', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return contenido::bbb($a, $p["classid"], $p["cmid"]);
+        });
+    }
+
+    public static function bbb_entrar_returns(): external_single_structure {
+        return self::salida();
+    }
 }

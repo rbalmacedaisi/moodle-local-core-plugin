@@ -2728,6 +2728,13 @@ $functions = array(
         'type' => 'write',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_bbb_entrar' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'bbb_entrar',
+        'description' => 'Aula v332: BigBlueButton, estado y enlace de entrada del actor (la sala se abre tal cual)',
+        'type' => 'read',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_modulo_historial' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'modulo_historial',
