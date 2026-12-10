@@ -1,0 +1,19 @@
+<?php
+// This file is part of local_grupomakro_core. Aula virtual v332 (hilo H7).
+
+namespace local_grupomakro_core\aula;
+
+defined('MOODLE_INTERNAL') || die();
+
+/**
+ * Error de regla de negocio: la API ISI lo traduce a 409/403 con el mensaje tal cual.
+ */
+class regla_exception extends \moodle_exception {
+    /** @var string código corto para la API */
+    public $codigo;
+
+    public function __construct(string $codigo, string $mensaje) {
+        $this->codigo = $codigo;
+        parent::__construct('generalexceptionmessage', 'error', '', $mensaje, $codigo);
+    }
+}

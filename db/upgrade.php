@@ -5261,5 +5261,19 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261001143, 'local', 'grupomakro_core');
     }
 
+    // 20261210070 · Aula v332 (hilo H7): tareas, evaluaciones por etapa y módulos de
+    // contenido de la v332 sobre mod_assign/mod_quiz. Tablas nuevas gmk_aula_*; no
+    // toca tablas existentes. Siembra los 46 módulos de la v332 como borradores.
+    if ($oldversion < 20261210070) {
+        $xml = $CFG->dirroot . '/local/grupomakro_core/db/install.xml';
+        foreach (['gmk_aula_tarea', 'gmk_aula_eval', 'gmk_aula_modulo', 'gmk_aula_modulo_log', 'gmk_aula_pregunta'] as $t) {
+            if (!$dbman->table_exists($t)) {
+                $dbman->install_one_table_from_xmldb_file($xml, $t);
+            }
+        }
+        \local_grupomakro_core\aula\modulos::sembrar();
+        upgrade_plugin_savepoint(true, 20261210070, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

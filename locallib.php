@@ -11528,6 +11528,10 @@ function local_grupomakro_create_express_activity($classid, $type, $name, $intro
         // Review options (during, immediately, open, closed)
         // 0 = none, or specific bitmask. We set 0 for now or standard.
         // Moodle 3.x/4.x requires these columns
+        // 20261210070 (H7): Moodle 4.2+ lee estos dos campos al crear el cuestionario
+        // (display_options::make_from_quiz); en 4.0 toman el mismo valor por defecto.
+        $moduleinfo->decimalpoints = 2;
+        $moduleinfo->questiondecimalpoints = -1;
         $moduleinfo->reviewattempt = 0;
         $moduleinfo->reviewcorrectness = 0;
         $moduleinfo->reviewmarks = 0;
