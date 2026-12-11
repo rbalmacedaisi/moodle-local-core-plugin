@@ -40,6 +40,85 @@ class modulos {
         return $n;
     }
 
+    /**
+     * Importa módulos en lote (CLI aula_importar_modulos.php). $defs = [clave => definición ACAD_MOD_DEF].
+     * - Clave: hasta 40 caracteres, letras/números/guiones (p. ej. TCP-MET-1).
+     * - Nuevos: se crean en $estado ('borrador' o 'enviado' = por aprobar).
+     * - Existentes: solo con $actualizar y si siguen en borrador/enviado y sin redacción del docente;
+     *   nunca se pisa un módulo aprobado o devuelto.
+     * - $cursos = [clave => courseid] vincula el curso de Moodle (necesario para aprobar).
+     * @return array ['creados'=>[], 'actualizados'=>[], 'omitidos'=>[clave=>motivo], 'errores'=>[clave=>motivo]]
+     */
+    public static function importar(array $defs, string $estado = 'enviado', bool $actualizar = false,
+            array $cursos = [], int $porid = 0, bool $simular = false): array {
+        global $DB;
+        if (!in_array($estado, ['borrador', 'enviado'], true)) {
+            throw new \coding_exception('Estado de importación inválido: ' . $estado);
+        }
+        $r = ['creados' => [], 'actualizados' => [], 'omitidos' => [], 'errores' => []];
+        $ahora = time();
+        foreach ($defs as $clave => $d) {
+            $clave = (string)$clave;
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/', $clave)) {
+                $r['errores'][$clave] = 'clave inválida';
+                continue;
+            }
+            if (!is_array($d) || empty($d['blocks']) || !isset($d['test']) || !is_array($d['test'])) {
+                $r['errores'][$clave] = 'definición incompleta (faltan blocks o test)';
+                continue;
+            }
+            foreach ($d['test'] as $i => $t) {
+                if (!empty($t['options']) && (!isset($t['answer']) || !isset($t['options'][(int)$t['answer']]))) {
+                    $r['errores'][$clave] = 'pregunta ' . ($i + 1) . ' sin respuesta correcta válida';
+                    continue 2;
+                }
+            }
+            $curso = (int)($cursos[$clave] ?? 0);
+            if ($curso && !$DB->record_exists('course', ['id' => $curso])) {
+                $r['errores'][$clave] = 'el curso ' . $curso . ' no existe';
+                continue;
+            }
+            $fila = [
+                'prog' => \core_text::substr((string)($d['prog'] ?? ''), 0, 20),
+                'matcode' => \core_text::substr((string)($d['matCode'] ?? ''), 0, 40),
+                'classno' => (int)($d['classNo'] ?? 1),
+                'titulo' => \core_text::substr((string)($d['title'] ?? $d['moduleName'] ?? $clave), 0, 255),
+                'definicion' => json_encode($d, JSON_UNESCAPED_UNICODE),
+                'timemodified' => $ahora,
+            ];
+            $previo = $DB->get_record('gmk_aula_modulo', ['clave' => $clave]);
+            if ($previo) {
+                if (!$actualizar) {
+                    $r['omitidos'][$clave] = 'ya existe';
+                    continue;
+                }
+                if (!in_array($previo->estado, ['borrador', 'enviado'], true) || !empty($previo->edicion)) {
+                    $r['omitidos'][$clave] = 'en estado ' . $previo->estado . (empty($previo->edicion) ? '' : ' con redacción del docente');
+                    continue;
+                }
+                if (!$simular) {
+                    $upd = (object)($fila + ['id' => $previo->id, 'estado' => $estado]);
+                    if ($curso) {
+                        $upd->corecourseid = $curso;
+                    }
+                    $DB->update_record('gmk_aula_modulo', $upd);
+                    self::log((int)$previo->id, 'importado', $porid, 'actualizado');
+                }
+                $r['actualizados'][] = $clave;
+                continue;
+            }
+            if (!$simular) {
+                $id = $DB->insert_record('gmk_aula_modulo', (object)($fila + [
+                    'clave' => $clave, 'edicion' => null, 'estado' => $estado, 'autorid' => 0, 'porid' => $porid,
+                    'nota' => '', 'avisovisto' => 1, 'corecourseid' => $curso, 'qcategoryid' => 0, 'timecreated' => $ahora,
+                ]));
+                self::log((int)$id, 'importado', $porid, $estado);
+            }
+            $r['creados'][] = $clave;
+        }
+        return $r;
+    }
+
     private static function registro(string $clave): \stdClass {
         global $DB;
         $m = $DB->get_record('gmk_aula_modulo', ['clave' => $clave]);
