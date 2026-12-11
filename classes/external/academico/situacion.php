@@ -16,12 +16,12 @@ require_once($CFG->libdir . '/externallib.php');
 
 class situacion extends external_api {
     /** v332 → local_learning_users.status (mapa de H1, integracion/h1/93-MAPA-estados-alumno.md). */
-    const MAPA = ['activo' => 'activo', 'suspendido' => 'suspendido', 'retirado' => 'retirado', 'expulsado' => 'expulsado', 'egresado' => 'egresado'];
+    const MAPA = ['activo' => 'activo', 'suspendido' => 'suspendido', 'retirado' => 'retirado', 'expulsado' => 'expulsado', 'egresado' => 'egresado', 'graduado' => 'graduado'];
 
     public static function execute_parameters() {
         return new external_function_parameters([
             'userid' => new external_value(PARAM_INT, 'Alumno'),
-            'estado' => new external_value(PARAM_ALPHA, 'activo|suspendido|retirado|expulsado|egresado'),
+            'estado' => new external_value(PARAM_ALPHA, 'activo|suspendido|retirado|expulsado|egresado|graduado'),
             'motivo' => new external_value(PARAM_TEXT, 'Motivo'),
             'aprobacion' => new external_value(PARAM_TEXT, 'Id de la aprobación de la Gerencia General'),
         ]);
