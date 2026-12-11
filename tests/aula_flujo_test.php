@@ -269,6 +269,42 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertCount(4, modulos::historial('FIS-1') ? array_slice(modulos::historial('FIS-1'), 0, 4) : []);
     }
 
+    public function test_importar_modulos_en_lote(): void {
+        global $DB;
+        $def = fn(string $prog, string $code, int $answer = 1) => ['prog' => $prog, 'matCode' => $code, 'classNo' => 1,
+            'title' => "$prog $code clase 1", 'blocks' => [['t' => 'p', 'h' => 'Intro', 'text' => 'Texto']],
+            'test' => [['q' => '¿Uno?', 'options' => ['a', 'b', 'c'], 'answer' => $answer], ['q' => 'Explica']]];
+        $defs = ['TCP-MET-1' => $def('TCP', 'MET'), 'AMB-MET-1' => $def('AMB', 'MET'), 'MAL-X-1' => $def('MAL', 'X', 7),
+            'mal clave' => $def('A', 'B')];
+        $acad = $this->a($this->doc2, 'academico');
+
+        $antes = $DB->count_records('gmk_aula_modulo'); // los 46 sembrados al instalar
+        // Simular no escribe nada.
+        $r = modulos::importar($defs, 'enviado', false, ['TCP-MET-1' => (int)$this->course->id], 2, true);
+        $this->assertSame(['TCP-MET-1', 'AMB-MET-1'], $r['creados']);
+        $this->assertSame($antes, $DB->count_records('gmk_aula_modulo'));
+        $this->assertArrayHasKey('MAL-X-1', $r['errores']);
+        $this->assertArrayHasKey('mal clave', $r['errores']);
+
+        // Mismo código de materia en dos carreras: dos módulos distintos, «por aprobar».
+        modulos::importar($defs, 'enviado', false, ['TCP-MET-1' => (int)$this->course->id], 2);
+        $this->assertSame(2, $DB->count_records('gmk_aula_modulo', ['estado' => 'enviado', 'matcode' => 'MET']));
+        $this->assertCount(2, array_filter(modulos::listar($acad, ['estado' => 'enviado']), fn($x) => $x['materia'] === 'MET'));
+
+        // Académico lo aprueba y sus preguntas pasan al banco.
+        $ap = modulos::cambiar_estado($acad, 'TCP-MET-1', 'aprobado');
+        $this->assertSame(2, $ap['banco']['creadas']); // cerrada y abierta
+
+        // Reimportar: sin --actualizar se omite; con --actualizar nunca pisa un aprobado.
+        $r = modulos::importar($defs, 'enviado', false, [], 2);
+        $this->assertSame('ya existe', $r['omitidos']['TCP-MET-1']);
+        $defs['AMB-MET-1']['title'] = 'Nuevo título';
+        $r = modulos::importar($defs, 'enviado', true, [], 2);
+        $this->assertSame(['AMB-MET-1'], $r['actualizados']);
+        $this->assertStringContainsString('aprobado', $r['omitidos']['TCP-MET-1']);
+        $this->assertSame('Nuevo título', $DB->get_field('gmk_aula_modulo', 'titulo', ['clave' => 'AMB-MET-1']));
+    }
+
     public function test_ws_actua_como_usuario_v332(): void {
         $r = \local_grupomakro_core\external\aula\api::mis_grupos($this->doc->id, 'docente');
         $d = json_decode($r['datos'], true);
