@@ -51,10 +51,8 @@ class usuario extends external_api {
                 [clean_param($login, PARAM_USERNAME), $CFG->mnet_localhost_id], 'id, suspended');
         }
         $creado = false;
-        if (!$u && $p['crear']) {
-            if ($correo === '' || !validate_email($correo)) {
-                throw new \invalid_parameter_exception('email');
-            }
+        // Sin correo válido no se crea: responde userid 0 y la API le explica a la persona que falta su correo.
+        if (!$u && $p['crear'] && $correo !== '' && validate_email($correo)) {
             require_once($CFG->dirroot . '/user/lib.php');
             $base = 'v332.' . clean_param(preg_replace('/@.*/', '', $login !== '' ? $login : $correo), PARAM_USERNAME);
             $username = $base;
