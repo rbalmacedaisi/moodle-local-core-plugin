@@ -2742,6 +2742,31 @@ $functions = array(
         'type' => 'read',
         'ajax' => true,
     ],
+    // H10 · Planificacion de horarios en la v332: las acciones de aprobacion de ajax.php, por web service.
+    'local_grupomakro_planificacion_planned_students' => array(
+        'classname'   => 'local_grupomakro_core\\external\\admin\\planificacion_v332',
+        'methodname'  => 'planned_students',
+        'description' => 'Estudiantes planificados de una clase (pre-registro, cola e inscritos), como ajax.php get_planned_students.',
+        'type'        => 'read',
+        'capabilities'  => 'local/grupomakro_core:manage_schedules',
+        'ajax'        => true,
+    ),
+    'local_grupomakro_planificacion_bulk_enroll' => array(
+        'classname'   => 'local_grupomakro_core\\external\\admin\\planificacion_v332',
+        'methodname'  => 'bulk_enroll',
+        'description' => 'Inscribe una seleccion de planificados en su clase, como ajax.php bulk_enroll_students.',
+        'type'        => 'write',
+        'capabilities'  => 'local/grupomakro_core:manage_schedules, local/grupomakro_core:bulk_enroll',
+        'ajax'        => true,
+    ),
+    'local_grupomakro_planificacion_approve_period' => array(
+        'classname'   => 'local_grupomakro_core\\external\\admin\\planificacion_v332',
+        'methodname'  => 'approve_period',
+        'description' => 'Aprueba las clases sin aprobar de un periodo e inscribe a sus planificados, como ajax.php bulk_approve_period.',
+        'type'        => 'write',
+        'capabilities'  => 'local/grupomakro_core:manage_schedules, local/grupomakro_core:bulk_enroll',
+        'ajax'        => true,
+    ),
 );
 
 // H6 · Académico y Registros v332.
