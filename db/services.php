@@ -2771,6 +2771,8 @@ $functions = array(
 
 // H6 · Académico y Registros v332.
 $functions = array_merge($functions, require(__DIR__ . '/services_academico.php'));
+// H14 · Mesa de ayuda en la v332 (pasarela de la API ISI).
+$functions = array_merge($functions, require(__DIR__ . '/services_mesa.php'));
 // H8 portales v332 (solo para el servicio de la API ISI)
 $functions = array_merge($functions, array(
 // (la API aplica las reglas de la v332 antes de llamarlas). H0 las agrega al servicio externo de la API.

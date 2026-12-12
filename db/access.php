@@ -489,6 +489,13 @@ $capabilities = array(
         'captype' => 'write', 'contextlevel' => CONTEXT_SYSTEM,
         'archetypes' => array(),
     ),
+    // 20261210140 · Mesa de ayuda v332 (H14). La API ISI (usuario de servicio) ejecuta la mesa de
+    // ayuda de Moodle como la persona de la v332 que pidió la acción.
+    'local/grupomakro_core:mesa_actuar_como' => array(
+        'riskbitmask' => RISK_CONFIG | RISK_PERSONAL | RISK_XSS,
+        'captype' => 'write', 'contextlevel' => CONTEXT_SYSTEM,
+        'archetypes' => array(),
+    ),
     // Aprobar o devolver módulos de contenido (Académico) cuando se entra directo a Moodle.
     'local/grupomakro_core:aula_aprobar_modulos' => array(
         'captype' => 'write', 'contextlevel' => CONTEXT_SYSTEM,

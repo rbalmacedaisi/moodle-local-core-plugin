@@ -5324,5 +5324,11 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210071, 'local', 'grupomakro_core');
     }
 
+    // 20261210140 · Mesa de ayuda v332 (H14): capacidad mesa_actuar_como y 4 WS
+    // local_grupomakro_mesa_* (pasarela de la API ISI). Sin tablas nuevas.
+    if ($oldversion < 20261210140) {
+        upgrade_plugin_savepoint(true, 20261210140, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

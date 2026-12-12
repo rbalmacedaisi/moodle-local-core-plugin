@@ -1101,6 +1101,11 @@ class manager {
      */
     public static function is_teacher(int $userid): bool {
         global $DB;
+        // v332 (H14): el personal de la v332 (entra por Odoo) pide ayuda como los docentes:
+        // ve las areas "disponible para docentes" (TI). Solo mientras la API ISI actua por el.
+        if (\local_grupomakro_core\local\mesa\pasarela::es_personal($userid)) {
+            return true;
+        }
         if (!array_key_exists($userid, self::$teachers)) {
             self::$teachers[$userid] = $userid > 0 && $DB->record_exists_sql(
                 "SELECT 1
