@@ -933,9 +933,38 @@ if (!is_siteadmin() && !is_enrolled($coursecontext, $USER, '', true)) {
 // explanation (case 05-12-2026, sesion 14495). So the group and the activity
 // visibility are checked before require_login().
 $othergroup = !empty($session->groupid) && !groups_is_member((int)$session->groupid, $USER->id);
+
+// Excepcion: sesiones vinculadas (clase compartida). Si Academica junta dos
+// grupos en una misma clase, el QR de una sesion tambien sirve para los
+// estudiantes del otro grupo: el QR se valida contra la sesion escaneada y la
+// asistencia se registra en la sesion del grupo propio del estudiante.
+// Config local_grupomakro_core/qr_linked_sessions = {"<sesion del QR>": [<sesiones vinculadas>]}.
+$gmklinked = null;
+if ($othergroup && !is_siteadmin()) {
+    $gmklinkmap = json_decode((string)get_config('local_grupomakro_core', 'qr_linked_sessions'), true);
+    $gmklinkids = (is_array($gmklinkmap) && !empty($gmklinkmap[(string)$sessionid]))
+        ? array_map('intval', (array)$gmklinkmap[(string)$sessionid]) : [];
+    foreach ($gmklinkids as $gmklinkid) {
+        $ls = $DB->get_record('attendance_sessions', ['id' => $gmklinkid], '*', IGNORE_MISSING);
+        if (!$ls || empty($ls->groupid) || !groups_is_member((int)$ls->groupid, $USER->id)) {
+            continue;
+        }
+        $la = $DB->get_record('attendance', ['id' => $ls->attendanceid], '*', MUST_EXIST);
+        $lcm = get_coursemodule_from_instance('attendance', (int)$la->id, 0, false, MUST_EXIST);
+        if ((int)$lcm->course !== (int)$course->id) {
+            continue;
+        }
+        $gmklinked = ['session' => $ls, 'attendance' => $la, 'cm' => $lcm];
+        break;
+    }
+    if ($gmklinked) {
+        $othergroup = false;
+    }
+}
+
 $cmhidden = false;
 try {
-    $cmhidden = !get_fast_modinfo($course, (int)$USER->id)->get_cm((int)$cm->id)->uservisible;
+    $cmhidden = !get_fast_modinfo($course, (int)$USER->id)->get_cm((int)($gmklinked ? $gmklinked['cm']->id : $cm->id))->uservisible;
 } catch (Throwable $e) {
     $cmhidden = false; // Let require_login() decide.
 }
@@ -952,7 +981,7 @@ if (!is_siteadmin() && ($othergroup || $cmhidden)) {
     );
 }
 
-require_login($course, true, $cm);
+require_login($course, true, $gmklinked ? $gmklinked['cm'] : $cm);
 
 // Financial gate: a student in arrears cannot self-register attendance. This
 // check lives HERE, in the bridge, and not only in the student app: the app
@@ -1182,6 +1211,32 @@ if (!empty($session->studentpassword) && !$qrpassflag && !$signedtokenflag) {
                 'qrpasspresent' => ((string)$qrpass !== ''),
             ]
         );
+    }
+}
+
+if ($gmklinked) {
+    $gmkscannedsessionid = (int)$sessionid;
+    $session    = $gmklinked['session'];
+    $attendance = $gmklinked['attendance'];
+    $cm         = $gmklinked['cm'];
+    $sessionid  = (int)$session->id;
+    $target     = gmk_qr_resolve_target_data($attendance, $session, $cm, $course);
+    [$canmark, $reason] = attendance_can_student_mark($session);
+    if (!$canmark) {
+        gmk_qr_finish('error', gmk_qr_reason_to_code((string)$reason, $session),
+            gmk_qr_reason_message((string)$reason) ?: 'No se puede registrar asistencia en este momento.',
+            $target, $sessionid, (int)$USER->id, ['linked_from' => $gmkscannedsessionid]);
+    }
+    $gmklinkedlog = $DB->get_record('attendance_log', ['sessionid' => $sessionid, 'studentid' => (int)$USER->id],
+        'id', IGNORE_MULTIPLE);
+    if ($gmklinkedlog) {
+        $gmklinkedst = $DB->get_field_sql("SELECT st.grade FROM {attendance_log} l
+            JOIN {attendance_statuses} st ON st.id = l.statusid WHERE l.id = :id", ['id' => (int)$gmklinkedlog->id]);
+        if ((float)$gmklinkedst > 0) {
+            gmk_qr_finish('success', 'already_marked', 'Asistencia ya registrada previamente para esta sesion.',
+                $target, $sessionid, (int)$USER->id, ['linked_from' => $gmkscannedsessionid]);
+        }
+        $DB->delete_records('attendance_log', ['id' => (int)$gmklinkedlog->id]); // Ausencia previa: la reemplaza el QR.
     }
 }
 
