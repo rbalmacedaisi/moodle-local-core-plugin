@@ -367,7 +367,7 @@ class settings {
     private static function save_person(array $d): array {
         global $DB;
         $kind = (string)($d['kind'] ?? '');
-        if (!in_array($kind, ['supervisor', 'gerencia'], true)) {
+        if (!in_array($kind, ['supervisor', 'gerencia', 'jefe'], true)) {
             throw new invalid_parameter_exception('Tipo inválido');
         }
         $row = (object)['kind' => $kind, 'userid' => self::user($d['userid'] ?? 0), 'timecreated' => time()];
