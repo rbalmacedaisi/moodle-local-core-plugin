@@ -541,6 +541,12 @@ class local_grupomakro_progress_manager
         if ($resolvedLearningPlanId > 0 && (int)$courseProgress->learningplanid <= 0) {
             $courseProgress->learningplanid = $resolvedLearningPlanId;
         }
+        // A block belongs to the class it was earned in. When the row moves to
+        // another class, drop the flag so the new class does not start blocked.
+        if ((int)$courseProgress->classid !== (int)$classId) {
+            $courseProgress->blocked_by_absence = 0;
+            $courseProgress->blocked_by_absence_at = 0;
+        }
         $courseProgress->classid = $classId;
         $courseProgress->groupid = $groupId;
         $courseProgress->timemodified = time();
@@ -570,6 +576,8 @@ class local_grupomakro_progress_manager
             }
             if ((int)$dup->classid !== $classId) {
                 $dup->classid = $classId;
+                $dup->blocked_by_absence = 0;
+                $dup->blocked_by_absence_at = 0;
                 $changed = true;
             }
             if ((int)$dup->groupid !== $groupId) {

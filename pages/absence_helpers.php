@@ -1643,9 +1643,16 @@ function absd_recompute_user_class_state(stdClass $class, int $userid): array {
         if ($isblockednow) {
             $DB->set_field('gmk_course_progre', 'blocked_by_absence', 1,    ['userid' => $userid, 'classid' => (int)$class->id]);
             $DB->set_field('gmk_course_progre', 'blocked_by_absence_at', $blocked_at, ['userid' => $userid, 'classid' => (int)$class->id]);
-        } elseif (in_array('unblock', $transitions, true)) {
-            $DB->set_field('gmk_course_progre', 'blocked_by_absence', 0, ['userid' => $userid, 'classid' => (int)$class->id]);
-            $DB->set_field('gmk_course_progre', 'blocked_by_absence_at', 0, ['userid' => $userid, 'classid' => (int)$class->id]);
+        } else {
+            // Not blocked in this class: clear the flag even without an
+            // 'unblock' transition, so a flag carried over from an earlier
+            // class (or left by any other path) heals on the next recompute.
+            $DB->set_field_select('gmk_course_progre', 'blocked_by_absence_at', 0,
+                'userid = :u AND classid = :c AND blocked_by_absence = 1',
+                ['u' => $userid, 'c' => (int)$class->id]);
+            $DB->set_field_select('gmk_course_progre', 'blocked_by_absence', 0,
+                'userid = :u AND classid = :c AND blocked_by_absence = 1',
+                ['u' => $userid, 'c' => (int)$class->id]);
         }
     }
 
