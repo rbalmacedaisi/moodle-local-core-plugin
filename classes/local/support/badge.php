@@ -253,7 +253,7 @@ class badge {
                 'semaphore' => policy::SEMAPHORES[$level],
                 'level' => $level,
                 'since' => $since,
-                'cantake' => (int)$t->assignedto !== $userid && ((int)$t->assignedto === 0 || $p->supervisor),
+                'cantake' => (int)$t->assignedto !== $userid && ((int)$t->assignedto === 0 || $p->supervisor || manager::leads($p, $t)),
                 'lock' => $lock,
                 'snoozed' => $snoozed,
                 'snoozes' => ($ack && (int)$ack->snoozekey === $since) ? (int)$ack->snoozes : 0,

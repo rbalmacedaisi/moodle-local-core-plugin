@@ -170,10 +170,26 @@ class manager {
         // No convierte en supervisor: no recibe alertas de 1 h y 3 h.
         $p->reassign = $p->supervisor
             || has_capability('local/grupomakro_core:support_reassign', $context, $userid);
+        // Jefe de área (v332, H14): en las áreas donde es agente puede tomar
+        // tickets ya asignados y reasignarlos, sin ser supervisor de todo.
+        $p->leadareas = [];
+        if (in_array('jefe', $kinds, true) && $agentcats) {
+            [$in, $params] = $DB->get_in_or_equal($agentcats);
+            $p->leadareas = array_values(array_unique(array_map('intval',
+                $DB->get_fieldset_select('gmk_tkt_category', 'areaid', "id $in", $params))));
+        }
         $p->isstaff = !empty($cats) || $p->supervisor || $p->viewconf || $p->reassign
             || has_capability('local/grupomakro_core:support_agent', $context, $userid);
         self::$profiles[$userid] = $p;
         return $p;
+    }
+
+    /**
+     * Whether $p leads the (non confidential) area of $ticket.
+     */
+    public static function leads(stdClass $p, stdClass $ticket): bool {
+        return empty($ticket->confidential) && !empty($p->leadareas)
+            && in_array((int)$ticket->areaid, $p->leadareas, true);
     }
 
     public static function reset_caches(): void {
@@ -209,7 +225,7 @@ class manager {
         if (!empty($ticket->confidential)) {
             return $p->viewconf || in_array((int)$ticket->categoryid, $p->agentcats, true);
         }
-        return $p->reassign || (int)$ticket->assignedto === $userid;
+        return $p->reassign || self::leads($p, $ticket) || (int)$ticket->assignedto === $userid;
     }
 
     /**
@@ -723,7 +739,8 @@ class manager {
         $transfer = null;
         switch ($action) {
             case 'take':
-                if ((int)$ticket->assignedto > 0 && (int)$ticket->assignedto !== $userid && !$p->supervisor) {
+                if ((int)$ticket->assignedto > 0 && (int)$ticket->assignedto !== $userid && !$p->supervisor
+                        && !self::leads($p, $ticket)) {
                     throw new moodle_exception('tkt_err_alreadyassigned', 'local_grupomakro_core');
                 }
                 break;
@@ -1787,7 +1804,7 @@ class manager {
         }
         $p = self::profile($userid);
         $out = ['note', 'set_priority', 'set_category'];
-        if ((int)$t->assignedto !== $userid && ((int)$t->assignedto === 0 || $p->supervisor)) {
+        if ((int)$t->assignedto !== $userid && ((int)$t->assignedto === 0 || $p->supervisor || self::leads($p, $t))) {
             $out[] = 'take';
         }
         if (self::may_reassign($t, $userid)) {
