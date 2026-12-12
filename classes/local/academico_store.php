@@ -83,4 +83,47 @@ class academico_store {
         if ($tiene('timecreated')) { $o->timecreated = $now; }
         return (int)$DB->insert_record($tabla, $o);
     }
+    /**
+     * Folio consecutivo atómico (PREF-AAAA-NNNN) y alta del documento en la misma operación, con bloqueo por
+     * prefijo y año: sin repetidos ni huecos aunque emitan varias personas a la vez. El contador vive en
+     * gmk_academico_config (clave folio:PREF:AAAA) y arranca del folio más alto ya emitido, que se conserva.
+     */
+    public static function emitir_folio(string $tipo, string $prefijo, int $anio, array $datos, int $userid): array {
+        global $DB;
+        if (!preg_match('/^[A-Z]{2,6}$/', $prefijo) || $anio < 2000 || $anio > 2999) {
+            throw new \invalid_parameter_exception('prefijo o año inválido');
+        }
+        $factory = \core\lock\lock_config::get_lock_factory('local_grupomakro_core');
+        $lock = $factory->get_lock("academico_folio_{$prefijo}_{$anio}", 15);
+        if (!$lock) {
+            throw new \moodle_exception('error', 'local_grupomakro_core', '', null, 'Hay otra emisión en curso: intenta de nuevo');
+        }
+        try {
+            $tx = $DB->start_delegated_transaction();
+            $clave = "folio:{$prefijo}:{$anio}";
+            $cont = $DB->get_record('gmk_academico_config', ['clave' => $clave]);
+            $max = 0;
+            $sql = "SELECT clave FROM {gmk_academico_doc} WHERE " . $DB->sql_like('clave', ':p');
+            foreach ($DB->get_fieldset_sql($sql, ['p' => "{$prefijo}-{$anio}-%"]) as $c) {
+                if (preg_match('/-(\d+)$/', $c, $m)) { $max = max($max, (int)$m[1]); }
+            }
+            $n = max($cont ? (int)json_decode($cont->valor) : 0, $max) + 1;
+            $folio = sprintf('%s-%d-%04d', $prefijo, $anio, $n);
+            $datos['id'] = $folio;
+            $now = time();
+            $id = $DB->insert_record('gmk_academico_doc', (object)[
+                'tipo' => $tipo, 'clave' => $folio, 'userid' => (int)($datos['sid'] ?? 0), 'classid' => 0, 'estado' => '',
+                'datos' => json_encode($datos, JSON_UNESCAPED_UNICODE), 'usermodified' => $userid, 'timecreated' => $now, 'timemodified' => $now,
+            ]);
+            if ($cont) {
+                $DB->update_record('gmk_academico_config', (object)['id' => $cont->id, 'valor' => json_encode($n), 'usermodified' => $userid, 'timemodified' => $now]);
+            } else {
+                $DB->insert_record('gmk_academico_config', (object)['clave' => $clave, 'valor' => json_encode($n), 'usermodified' => $userid, 'timemodified' => $now]);
+            }
+            $tx->allow_commit();
+            return ['folio' => $folio, 'id' => (int)$id];
+        } finally {
+            $lock->release();
+        }
+    }
 }
