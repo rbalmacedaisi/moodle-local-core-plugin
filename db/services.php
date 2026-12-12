@@ -2767,6 +2767,14 @@ $functions = array(
         'capabilities'  => 'local/grupomakro_core:manage_schedules, local/grupomakro_core:bulk_enroll',
         'ajax'        => true,
     ),
+    'local_grupomakro_planificacion_publish_intensive' => array(
+        'classname'   => 'local_grupomakro_core\\external\\admin\\planificacion_v332',
+        'methodname'  => 'publish_intensive',
+        'description' => 'v332 (H10): publica una cohorte intensiva (Buceo) como clases del periodo, una por asignatura, sin aprobar y con cola.',
+        'type'        => 'write',
+        'capabilities'  => 'local/grupomakro_core:manage_schedules',
+        'ajax'        => true,
+    ),
 );
 
 // H6 · Académico y Registros v332.

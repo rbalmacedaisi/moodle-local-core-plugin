@@ -925,4 +925,138 @@ class publisher {
         }
         return (int)$c->id;
     }
+
+    /**
+     * v332 (H10): publica una cohorte intensiva (p. ej. Buceo, 8 h diarias L-V) como clases del periodo, una por
+     * asignatura, con create_group_class (igual que el tablero: sin aprobar, con cola). La v332 calcula las fichas
+     * (dia, hora y fechas) a partir del calendario de la cohorte. Idempotente: una asignatura del mismo plan, periodo
+     * y fecha de inicio que ya tiene clase no se vuelve a crear. Corta por tiempo y devuelve more=true para seguir.
+     *
+     * $d = ['periodid', 'planid', 'force' (0/1), 'groups' => [['courseid', 'teacherid', 'roomid', 'mode', 'userids' => [],
+     *        'cards' => [['day' 1-7, 'start' min, 'end' min, 'dates' => ['Y-m-d', ...]], ...]], ...]]
+     */
+    public static function publish_intensive(array $d) {
+        global $DB, $CFG;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+        require_once($CFG->dirroot . '/group/lib.php');
+        require_once($CFG->dirroot . '/course/lib.php');
+        $pid = (int)($d['periodid'] ?? 0);
+        $planid = (int)($d['planid'] ?? 0);
+        $period = $DB->get_record('gmk_academic_periods', ['id' => $pid]);
+        if (!$period) {
+            return ['ok' => false, 'message' => 'El periodo no existe.'];
+        }
+        if (!$planid || !$DB->record_exists('local_learning_plans', ['id' => $planid])) {
+            return ['ok' => false, 'message' => 'La carrera (plan) no existe.'];
+        }
+        $groups = array_values((array)($d['groups'] ?? []));
+        if (!$groups) {
+            return ['ok' => false, 'message' => 'No hay asignaturas para publicar.'];
+        }
+        // Validacion completa antes de escribir nada.
+        $norm = [];
+        $warn = [];
+        foreach ($groups as $i => $g) {
+            $cid = (int)($g['courseid'] ?? 0);
+            $llc = $DB->get_record('local_learning_courses', ['courseid' => $cid, 'learningplanid' => $planid], 'id', IGNORE_MULTIPLE);
+            $cname = (string)$DB->get_field('course', 'fullname', ['id' => $cid]);
+            if (!$llc || $cname === '') {
+                return ['ok' => false, 'message' => 'La asignatura ' . ($cname ?: '#' . $cid) . ' no está en el plan de la carrera.'];
+            }
+            $cards = [];
+            $dates = [];
+            foreach ((array)($g['cards'] ?? []) as $card) {
+                $day = (int)($card['day'] ?? 0);
+                $a = (int)($card['start'] ?? -1);
+                $b = (int)($card['end'] ?? -1);
+                $ds = array_values(array_filter(array_map('strval', (array)($card['dates'] ?? [])), function ($x) {
+                    return (bool)preg_match('/^\d{4}-\d{2}-\d{2}$/', $x);
+                }));
+                if ($day < 1 || $day > 7 || $a < 0 || $b <= $a || $b > 24 * 60 || !$ds) {
+                    return ['ok' => false, 'message' => $cname . ': hay un horario inválido.'];
+                }
+                foreach ($ds as $x) {
+                    if ((int)date('N', strtotime($x . ' 12:00:00')) !== $day) {
+                        return ['ok' => false, 'message' => $cname . ': la fecha ' . $x . ' no cae en el día indicado.'];
+                    }
+                }
+                $cards[] = ['day' => $day, 'start' => $a, 'end' => $b, 'dates' => $ds, 'roomid' => (int)($g['roomid'] ?? 0)];
+                $dates = array_merge($dates, $ds);
+            }
+            if (!$cards) {
+                return ['ok' => false, 'message' => $cname . ': no tiene horario.'];
+            }
+            $dates = array_values(array_unique($dates));
+            sort($dates);
+            $roomid = (int)($g['roomid'] ?? 0);
+            if ($roomid && !$DB->record_exists('gmk_classrooms', ['id' => $roomid])) {
+                return ['ok' => false, 'message' => $cname . ': el aula no existe.'];
+            }
+            $userids = array_values(array_unique(array_map('intval', (array)($g['userids'] ?? []))));
+            $teacherid = (int)($g['teacherid'] ?? 0);
+            // Choques con otras clases del docente o del aula en las mismas fechas y horas.
+            foreach (['instructorid' => $teacherid, 'classroomid' => $roomid] as $field => $val) {
+                if (!$val) {
+                    continue;
+                }
+                $others = $DB->get_records_select('gmk_class', "$field = :v AND closed = 0 AND enddate >= :ini AND initdate <= :fin",
+                    ['v' => $val, 'ini' => strtotime($dates[0] . ' 00:00:00'), 'fin' => strtotime(end($dates) . ' 23:59:59')],
+                    '', 'id, name');
+                foreach ($others as $o) {
+                    foreach ($DB->get_records('gmk_class_schedules', ['classid' => $o->id]) as $sc) {
+                        $od = json_decode((string)$sc->assigned_dates, true) ?: [];
+                        $oa = (int)substr($sc->start_time, 0, 2) * 60 + (int)substr($sc->start_time, 3, 2);
+                        $ob = (int)substr($sc->end_time, 0, 2) * 60 + (int)substr($sc->end_time, 3, 2);
+                        foreach ($cards as $card) {
+                            if ($card['start'] < $ob && $oa < $card['end'] && array_intersect($card['dates'], $od)) {
+                                $warn[] = $cname . ': ' . ($field === 'instructorid' ? 'el docente' : 'el aula') . ' ya tiene ' . $o->name;
+                                break 2;
+                            }
+                        }
+                    }
+                }
+            }
+            $starts = array_column($cards, 'start');
+            $ends = array_column($cards, 'end');
+            $mode = in_array((int)($g['mode'] ?? 0), [1, 2], true) ? (int)$g['mode'] : 0;
+            $norm[] = ['key' => 'int-' . $planid . '-' . $cid . '-' . $dates[0], 'courseid' => $cid, 'name' => $cname,
+                'userids' => $userids, 'start' => min($starts), 'end' => max($ends), 'cards' => $cards, 'dates' => $dates,
+                'levels' => [], 'plans' => [$planid], 'planid' => $planid, 'teacherid' => $teacherid, 'roomid' => $roomid,
+                'mode' => $mode, 'jornada' => (string)($g['jornada'] ?? 'Diurna'), 'number' => 1, 'llcid' => (int)$llc->id];
+        }
+        $warn = array_values(array_unique($warn));
+        if ($warn && empty($d['force'])) {
+            return ['ok' => false, 'conflicts' => $warn, 'message' => 'Hay choques de horario; revíselos o publique de todos modos.'];
+        }
+        $report = ['created' => [], 'existing' => [], 'failed' => [], 'more' => false, 'conflicts' => $warn];
+        $t0 = time();
+        foreach ($norm as $g) {
+            $ini = usergetmidnight(strtotime($g['dates'][0] . ' 00:00:00'));
+            $prev = $DB->get_record_select('gmk_class', 'corecourseid = :c AND learningplanid = :p AND periodid = :per AND initdate = :i',
+                ['c' => $g['courseid'], 'p' => $planid, 'per' => $pid, 'i' => $ini], 'id, name', IGNORE_MULTIPLE);
+            if ($prev) {
+                $report['existing'][] = ['classid' => (int)$prev->id, 'name' => $prev->name];
+                continue;
+            }
+            if (($report['created'] || $report['failed']) && time() - $t0 > self::TIME_BUDGET) {
+                $report['more'] = true;   // la siguiente llamada sigue donde quedo (las ya creadas se saltan)
+                break;
+            }
+            try {
+                $classid = self::create_group_class($period, $g, []);
+                $report['created'][] = ['classid' => $classid, 'name' => $DB->get_field('gmk_class', 'name', ['id' => $classid]),
+                    'queue' => count($g['userids'])];
+            } catch (\Throwable $e) {
+                $report['failed'][] = ['name' => $g['name'], 'error' => $e->getMessage()];
+            }
+        }
+        $msg = count($report['created']) . ' clase(s) creada(s)';
+        if ($report['existing']) {
+            $msg .= ', ' . count($report['existing']) . ' ya existían';
+        }
+        if ($report['failed']) {
+            $msg .= ', ' . count($report['failed']) . ' con error';
+        }
+        return ['ok' => !$report['failed'], 'message' => $msg . ($report['more'] ? ' (continúa…)' : '.'), 'saved' => $report];
+    }
 }
