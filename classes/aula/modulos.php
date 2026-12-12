@@ -418,8 +418,8 @@ class modulos {
         return $out;
     }
 
-    /** Mapa carrera v332 → plan de estudios de Moodle (H1, materias_v332_moodle_completo.csv, dic-2026). */
-    const PLANES_PROG = ['TCP' => 2, 'SSA' => 3, 'LCI' => 4, 'MEP' => 6, 'AMB' => 12, 'BUC' => 14];
+    /** Mapa carrera v332 → plan de estudios de Moodle (H1 y isidb_pruebas, dic-2026; el plan 15 GMSMOEEH no es SMO). */
+    const PLANES_PROG = ['TCP' => 2, 'SSA' => 3, 'LCI' => 4, 'MEP' => 6, 'SMO' => 7, 'AMB' => 12, 'BUC' => 14];
 
     /** Carreras de los grupos donde el usuario es alumno (para filtrar los módulos que ve). */
     public static function progs_del_alumno(int $userid): array {
