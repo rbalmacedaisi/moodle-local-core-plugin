@@ -27,12 +27,15 @@ class usuario extends external_api {
             'login' => new external_value(PARAM_RAW_TRIMMED, 'Usuario de Odoo', VALUE_DEFAULT, ''),
             'nombre' => new external_value(PARAM_TEXT, 'Nombre visible', VALUE_DEFAULT, ''),
             'crear' => new external_value(PARAM_BOOL, 'Crearlo si no existe', VALUE_DEFAULT, false),
+            'gestor' => new external_value(PARAM_INT,
+                'Permiso mesa.ajustes en la v332: 1 da y 0 quita el rol de gestión de la mesa; -1 no lo toca', VALUE_DEFAULT, -1),
         ]);
     }
 
-    public static function execute(string $email = '', string $login = '', string $nombre = '', bool $crear = false): array {
+    public static function execute(string $email = '', string $login = '', string $nombre = '', bool $crear = false,
+            int $gestor = -1): array {
         global $DB, $CFG;
-        $p = self::validate_parameters(self::execute_parameters(), compact('email', 'login', 'nombre', 'crear'));
+        $p = self::validate_parameters(self::execute_parameters(), compact('email', 'login', 'nombre', 'crear', 'gestor'));
         self::validate_context(\context_system::instance());
         pasarela::exigir_servicio();
         $correo = \core_text::strtolower(trim($p['email']));
@@ -70,6 +73,9 @@ class usuario extends external_api {
             $id = user_create_user($nuevo, false, false);
             $u = (object)['id' => $id, 'suspended' => 0];
             $creado = true;
+        }
+        if ($u && $p['gestor'] >= 0) {
+            pasarela::gestor((int)$u->id, $p['gestor'] === 1);
         }
         return ['userid' => $u ? (int)$u->id : 0, 'suspendido' => $u ? !empty($u->suspended) : false, 'creado' => $creado];
     }

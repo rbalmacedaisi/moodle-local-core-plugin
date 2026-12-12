@@ -41,6 +41,38 @@ class pasarela {
         return $u;
     }
 
+    /** Rol de sistema con el que el personal de la v332 que tiene mesa.ajustes (TI y Dirección Académica) configura la mesa. */
+    const ROL_GESTOR = 'v332mesagestor';
+    const CAPS_GESTOR = ['local/grupomakro_core:support_manage', 'local/grupomakro_core:support_assistant'];
+
+    /**
+     * Da o quita el rol de gestión de la mesa según el permiso mesa.ajustes de la v332 (la API lo manda en cada
+     * vínculo). El rol se crea la primera vez. Solo toca este rol: los demás roles de la persona en Moodle no cambian.
+     */
+    public static function gestor(int $userid, bool $dar): void {
+        global $DB;
+        $ctx = \context_system::instance();
+        $rolid = $DB->get_field('role', 'id', ['shortname' => self::ROL_GESTOR]);
+        if (!$rolid) {
+            if (!$dar) {
+                return;
+            }
+            $rolid = create_role('Gestión de la mesa de ayuda (v332)', self::ROL_GESTOR,
+                'Lo asigna la API ISI al personal con el permiso mesa.ajustes de la v332 (TI y Dirección Académica).');
+            set_role_contextlevels($rolid, [CONTEXT_SYSTEM]);
+            foreach (self::CAPS_GESTOR as $cap) {
+                assign_capability($cap, CAP_ALLOW, $rolid, $ctx->id, true);
+            }
+            $ctx->mark_dirty();
+        }
+        $tiene = $DB->record_exists('role_assignments', ['roleid' => $rolid, 'contextid' => $ctx->id, 'userid' => $userid]);
+        if ($dar && !$tiene) {
+            role_assign($rolid, $userid, $ctx->id, 'local_grupomakro_core');
+        } else if (!$dar && $tiene) {
+            role_unassign($rolid, $userid, $ctx->id, 'local_grupomakro_core');
+        }
+    }
+
     /** Ejecuta $fn con $USER = $userid y restaura el usuario de servicio. */
     public static function como(int $userid, callable $fn, bool $personal = false) {
         global $USER;
