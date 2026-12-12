@@ -96,4 +96,23 @@ class planificacion_v332 extends external_api {
     public static function approve_period_returns() {
         return self::data_returns();
     }
+
+    // ---- v332 (H10): publicar una cohorte intensiva como clases del periodo ----
+    public static function publish_intensive_parameters() {
+        return new external_function_parameters([
+            'data' => new external_value(PARAM_RAW, 'JSON {periodid, planid, force, groups:[{courseid, teacherid, roomid, mode, userids, cards}]}'),
+        ]);
+    }
+    public static function publish_intensive($data) {
+        $p = self::validate_parameters(self::publish_intensive_parameters(), ['data' => $data]);
+        self::check(['local/grupomakro_core:manage_schedules']);
+        $d = json_decode($p['data'], true);
+        if (!is_array($d)) {
+            return self::out(['ok' => false, 'message' => 'Datos inválidos.']);
+        }
+        return self::out(\local_grupomakro_core\local\planning\publisher::publish_intensive($d));
+    }
+    public static function publish_intensive_returns() {
+        return self::data_returns();
+    }
 }
