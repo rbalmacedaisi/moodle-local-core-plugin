@@ -8,5 +8,6 @@ return [
     'local_grupomakro_academico_guardar' => $base + ['classname' => 'local_grupomakro_core\external\academico\guardar', 'type' => 'write', 'description' => 'H6: alta/cambio en gmk_academico_* (actas selladas inmutables, historial solo crece)'],
     'local_grupomakro_academico_registrar_nota' => $base + ['classname' => 'local_grupomakro_core\external\academico\registrar_nota', 'type' => 'write', 'description' => 'H6: nota del acta vigente al récord (gmk_course_progre + gmk_academic_movements acta_isi)'],
     'local_grupomakro_academico_retirar' => $base + ['classname' => 'local_grupomakro_core\external\academico\retirar', 'type' => 'write', 'description' => 'H6: retira al alumno del grupo sin borrar notas'],
+    'local_grupomakro_academico_emitir_folio' => $base + ['classname' => 'local_grupomakro_core\external\academico\emitir_folio', 'type' => 'write', 'description' => 'H6: folio consecutivo atómico (PREF-AAAA-NNNN) y alta del documento'],
     'local_grupomakro_academico_situacion' => $base + ['classname' => 'local_grupomakro_core\external\academico\situacion', 'type' => 'write', 'description' => 'H6: aplica la situación del alumno aprobada por la Gerencia'],
 ];

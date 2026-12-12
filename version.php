@@ -275,3 +275,4 @@ $plugin->version   = 20261210100;         // H10 planificacion de horarios en la
 $plugin->version   = 20261210140;         // H14 mesa de ayuda en la v332: capacidad mesa_actuar_como y 4 WS local_grupomakro_mesa_* (paso, usuario, adjunto, archivo) para que la API ISI use la mesa de ayuda de Moodle como la persona de la v332.
 $plugin->version   = 20261210150;         // H10: web service local_grupomakro_planificacion_publish_intensive (cohortes intensivas de Buceo como clases del periodo, con publisher::create_group_class).
 $plugin->version   = 20261210160;         // H14 (provisional): Finanzas deja WhatsApp y atiende en la mesa de ayuda (upgrade convierte el área en interna con temas); la restricción por mora lleva al área Finanzas de la mesa.
+$plugin->version   = 20261210170;         // H6: WS local_grupomakro_academico_emitir_folio, folio consecutivo atómico de constancias (contador por prefijo y año con bloqueo; conserva los folios emitidos).
