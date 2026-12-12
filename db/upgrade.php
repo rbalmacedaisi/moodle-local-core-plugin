@@ -5330,5 +5330,12 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210140, 'local', 'grupomakro_core');
     }
 
+    // 20261210160 (provisional, H0 la reasigna) · Mesa v332 (H14): Finanzas deja
+    // WhatsApp y atiende en la mesa (área interna con temas). Idempotente.
+    if ($oldversion < 20261210160) {
+        \local_grupomakro_core\local\support\setup::finanzas_interna();
+        upgrade_plugin_savepoint(true, 20261210160, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
