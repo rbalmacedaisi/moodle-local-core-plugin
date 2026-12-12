@@ -22,7 +22,8 @@
  *   php aula_importar_modulos.php --origen=/ruta/modulos.json       (objeto {clave: definición})
  * OPCIONES:
  *   --estado=enviado|borrador   enviado = «por aprobar» en Académico (por defecto: enviado)
- *   --cursos=/ruta/cursos.json  {clave: courseid} para vincular el curso de Moodle (necesario para aprobar)
+ *   --cursos=/ruta/cursos.json  {clave: courseid}; la clave puede ser la del módulo (TCP-DP-1) o la de la materia
+ *                               sin el número de clase (TCP-DP). Vincula el curso de Moodle (necesario para aprobar)
  *   --actualizar                reemplaza la definición de los que siguen en borrador/enviado sin redacción del docente
  *   --ejecutar                  sin esto solo simula e informa
  *
@@ -44,10 +45,18 @@ if ($o['help'] || !$o['origen']) {
 }
 
 $defs = [];
+$ignorados = [];
 if (is_dir($o['origen'])) {
     foreach (glob(rtrim($o['origen'], '/') . '/*.json') as $f) {
+        $nombre = basename($f, '.json');
         $d = json_decode(file_get_contents($f), true);
-        $defs[basename($f, '.json')] = $d;
+        // Solo módulos: se ignoran el mapa de cursos y cualquier JSON sin bloques ni preguntas.
+        if (realpath($f) === realpath((string)$o['cursos']) || preg_match('/^cursos/i', $nombre)
+                || !is_array($d) || (!isset($d['blocks']) && !isset($d['test']))) {
+            $ignorados[] = basename($f);
+            continue;
+        }
+        $defs[$nombre] = $d;
     }
 } else if (is_readable($o['origen'])) {
     $defs = json_decode(file_get_contents($o['origen']), true) ?: [];
@@ -62,7 +71,15 @@ $r = \local_grupomakro_core\aula\modulos::importar($defs, $o['estado'], (bool)$o
 
 echo ($o['ejecutar'] ? 'IMPORTADO' : 'SIMULACIÓN (usa --ejecutar)') . "\n";
 echo 'Leídos: ' . count($defs) . ' · creados: ' . count($r['creados']) . ' · actualizados: ' . count($r['actualizados'])
-    . ' · omitidos: ' . count($r['omitidos']) . ' · errores: ' . count($r['errores']) . "\n";
+    . ' · omitidos: ' . count($r['omitidos']) . ' · errores: ' . count($r['errores'])
+    . ' · sin curso: ' . count($r['sinCurso']) . ' · archivos ignorados: ' . count($ignorados) . "\n";
+foreach ($ignorados as $f) {
+    echo "  [ignorado] $f (no es un módulo)\n";
+}
+if ($r['sinCurso']) {
+    echo "  [aviso] quedan sin curso de Moodle (Académico no podrá aprobarlos hasta vincularlos): "
+        . implode(', ', $r['sinCurso']) . "\n";
+}
 foreach (['omitidos', 'errores'] as $k) {
     foreach ($r[$k] as $clave => $motivo) {
         echo "  [$k] $clave: $motivo\n";

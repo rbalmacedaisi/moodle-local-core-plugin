@@ -285,6 +285,10 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame($antes, $DB->count_records('gmk_aula_modulo'));
         $this->assertArrayHasKey('MAL-X-1', $r['errores']);
         $this->assertArrayHasKey('mal clave', $r['errores']);
+        $this->assertSame(['AMB-MET-1'], $r['sinCurso']);
+        // El mapa de cursos también acepta la clave de la materia sin el número de clase.
+        $r2 = modulos::importar(['AMB-MET-2' => $def('AMB', 'MET')], 'enviado', false, ['AMB-MET' => (int)$this->course->id], 2, true);
+        $this->assertSame([], $r2['sinCurso']);
 
         // Mismo código de materia en dos carreras: dos módulos distintos, «por aprobar».
         modulos::importar($defs, 'enviado', false, ['TCP-MET-1' => (int)$this->course->id], 2);
@@ -303,6 +307,22 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame(['AMB-MET-1'], $r['actualizados']);
         $this->assertStringContainsString('aprobado', $r['omitidos']['TCP-MET-1']);
         $this->assertSame('Nuevo título', $DB->get_field('gmk_aula_modulo', 'titulo', ['clave' => 'AMB-MET-1']));
+
+        // Materia general compartida (mismo curso) entre TCP y AMB: cada grupo ve y evalúa solo lo de su carrera.
+        $curso = (int)$this->course->id;
+        modulos::importar(['AMB-MET-1' => $defs['AMB-MET-1']], 'enviado', true, ['AMB-MET' => $curso], 2);
+        modulos::cambiar_estado($acad, 'AMB-MET-1', 'aprobado');
+        $DB->set_field('gmk_class', 'learningplanid', 2, ['id' => $this->clase->id]); // plan 2 = TCP
+        $clase = $DB->get_record('gmk_class', ['id' => $this->clase->id]);
+        $tcp = $DB->get_fieldset_sql("SELECT p.questionid FROM {gmk_aula_pregunta} p JOIN {gmk_aula_modulo} m ON m.id = p.moduloid
+            WHERE m.clave = 'TCP-MET-1' AND p.tipo = 'mc'");
+        $this->assertEquals(array_map('intval', $tcp), modulos::banco_de_clase($clase));
+        $vistos = array_column(modulos::listar($this->a($this->al1), ['cursoId' => $curso]), 'clave');
+        $this->assertContains('TCP-MET-1', $vistos);
+        $this->assertNotContains('AMB-MET-1', $vistos);
+        // Con el mapa en la configuración manda la configuración.
+        set_config('aula_planes_prog', json_encode(['AMB' => 2]), 'local_grupomakro_core');
+        $this->assertSame(['AMB'], modulos::progs_de_plan(2));
     }
 
     public function test_ws_actua_como_usuario_v332(): void {

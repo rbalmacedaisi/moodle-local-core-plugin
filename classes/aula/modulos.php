@@ -47,7 +47,7 @@ class modulos {
      * - Existentes: solo con $actualizar y si siguen en borrador/enviado y sin redacción del docente;
      *   nunca se pisa un módulo aprobado o devuelto.
      * - $cursos = [clave => courseid] vincula el curso de Moodle (necesario para aprobar).
-     * @return array ['creados'=>[], 'actualizados'=>[], 'omitidos'=>[clave=>motivo], 'errores'=>[clave=>motivo]]
+     * @return array ['creados'=>[], 'actualizados'=>[], 'omitidos'=>[clave=>motivo], 'errores'=>[clave=>motivo], 'sinCurso'=>[claves]]
      */
     public static function importar(array $defs, string $estado = 'enviado', bool $actualizar = false,
             array $cursos = [], int $porid = 0, bool $simular = false): array {
@@ -55,7 +55,7 @@ class modulos {
         if (!in_array($estado, ['borrador', 'enviado'], true)) {
             throw new \coding_exception('Estado de importación inválido: ' . $estado);
         }
-        $r = ['creados' => [], 'actualizados' => [], 'omitidos' => [], 'errores' => []];
+        $r = ['creados' => [], 'actualizados' => [], 'omitidos' => [], 'errores' => [], 'sinCurso' => []];
         $ahora = time();
         foreach ($defs as $clave => $d) {
             $clave = (string)$clave;
@@ -73,7 +73,8 @@ class modulos {
                     continue 2;
                 }
             }
-            $curso = (int)($cursos[$clave] ?? 0);
+            // Curso por clave completa (TCP-DP-1) o por materia sin el número de clase (TCP-DP).
+            $curso = (int)($cursos[$clave] ?? $cursos[preg_replace('/-\d+$/', '', $clave)] ?? 0);
             if ($curso && !$DB->record_exists('course', ['id' => $curso])) {
                 $r['errores'][$clave] = 'el curso ' . $curso . ' no existe';
                 continue;
@@ -96,6 +97,9 @@ class modulos {
                     $r['omitidos'][$clave] = 'en estado ' . $previo->estado . (empty($previo->edicion) ? '' : ' con redacción del docente');
                     continue;
                 }
+                if (!$curso && empty($previo->corecourseid)) {
+                    $r['sinCurso'][] = $clave;
+                }
                 if (!$simular) {
                     $upd = (object)($fila + ['id' => $previo->id, 'estado' => $estado]);
                     if ($curso) {
@@ -106,6 +110,9 @@ class modulos {
                 }
                 $r['actualizados'][] = $clave;
                 continue;
+            }
+            if (!$curso) {
+                $r['sinCurso'][] = $clave;
             }
             if (!$simular) {
                 $id = $DB->insert_record('gmk_aula_modulo', (object)($fila + [
@@ -186,6 +193,13 @@ class modulos {
             [$in, $pin] = $DB->get_in_or_equal($cursos, SQL_PARAMS_NAMED, 'c');
             $where[] = "estado = 'aprobado' AND corecourseid $in";
             $p += $pin;
+            // En un curso compartido entre carreras, el alumno ve los módulos de la suya.
+            $progs = self::progs_del_alumno($a->userid);
+            if ($progs) {
+                [$inp, $pinp] = $DB->get_in_or_equal($progs, SQL_PARAMS_NAMED, 'pg');
+                $where[] = "prog $inp";
+                $p += $pinp;
+            }
         }
         $rs = $DB->get_records_select('gmk_aula_modulo', $where ? implode(' AND ', $where) : '', $p, 'prog, matcode, classno, clave');
         return array_values(array_map([self::class, 'resumen'], $rs));
@@ -371,6 +385,53 @@ class modulos {
                   FROM {gmk_aula_pregunta} p
                   JOIN {gmk_aula_modulo} m ON m.id = p.moduloid
                  WHERE m.estado = 'aprobado' AND m.corecourseid = :curso AND p.tipo = 'mc'";
-        return array_map('intval', $DB->get_fieldset_sql($sql, ['curso' => (int)$clase->corecourseid]));
+        $par = ['curso' => (int)$clase->corecourseid];
+        // Materia general compartida entre carreras: solo las preguntas de los módulos de la carrera del grupo.
+        $progs = self::progs_de_plan((int)($clase->learningplanid ?? 0));
+        if ($progs) {
+            [$in, $pin] = $DB->get_in_or_equal($progs, SQL_PARAMS_NAMED, 'pg');
+            $sql .= " AND m.prog $in";
+            $par += $pin;
+        }
+        return array_map('intval', $DB->get_fieldset_sql($sql, $par));
+    }
+
+    /**
+     * Carreras v332 (prog) de un plan de estudios de Moodle. Mapa en la configuración
+     * local_grupomakro_core/aula_planes_prog = {"TCP": 2, "MEP": [6, 7]}; si no está, el mapa de H1.
+     * Plan sin carrera conocida = [] (no se filtra).
+     */
+    public static function progs_de_plan(int $planid): array {
+        if (!$planid) {
+            return [];
+        }
+        $mapa = json_decode((string)get_config('local_grupomakro_core', 'aula_planes_prog'), true);
+        if (!is_array($mapa) || !$mapa) {
+            $mapa = self::PLANES_PROG;
+        }
+        $out = [];
+        foreach ($mapa as $prog => $planes) {
+            if (in_array($planid, array_map('intval', (array)$planes), true)) {
+                $out[] = (string)$prog;
+            }
+        }
+        return $out;
+    }
+
+    /** Mapa carrera v332 → plan de estudios de Moodle (H1, materias_v332_moodle_completo.csv, dic-2026). */
+    const PLANES_PROG = ['TCP' => 2, 'SSA' => 3, 'LCI' => 4, 'MEP' => 6, 'AMB' => 12, 'BUC' => 14];
+
+    /** Carreras de los grupos donde el usuario es alumno (para filtrar los módulos que ve). */
+    public static function progs_del_alumno(int $userid): array {
+        global $DB;
+        $planes = $DB->get_fieldset_sql("SELECT DISTINCT c.learningplanid
+                                           FROM {gmk_class} c
+                                           JOIN {groups_members} gm ON gm.groupid = c.groupid
+                                          WHERE gm.userid = :u", ['u' => $userid]);
+        $out = [];
+        foreach ($planes as $pl) {
+            $out = array_merge($out, self::progs_de_plan((int)$pl));
+        }
+        return array_values(array_unique($out));
     }
 }
