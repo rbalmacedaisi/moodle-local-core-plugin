@@ -134,8 +134,11 @@ class local_grupomakro_core_observer
             ];
             core_grades\external\create_gradecategories::execute($courseId, [$revalidCategoryData]);
             return true;
-        } catch (Exception $e) {
-            print_object($e);
+        } catch (\Throwable $e) {
+            // No imprimir: este observer corre dentro de web services (core_course_create_courses) y un print_object
+            // rompe la respuesta JSON. Se registra y el curso queda creado sin la categoria de revalida.
+            debugging('course_created: no se pudo preparar la revalida del curso ' . $courseId . ': ' . $e->getMessage(), DEBUG_DEVELOPER);
+            error_log('local_grupomakro_core course_created ' . $courseId . ': ' . $e->getMessage());
             return false;
         }
     }
@@ -432,8 +435,10 @@ class local_grupomakro_core_observer
             }
             relate_course_with_current_period_courses($eventData['other']['learningCourseId']);
             return true;
-        } catch (Exception $e) {
-            print_object($e->getMessage());
+        } catch (\Throwable $e) {
+            // No imprimir: corre dentro de local_sc_learningplans_save_learning_course (web service) y romperia el JSON.
+            debugging('learningplancourse_added: ' . $e->getMessage(), DEBUG_DEVELOPER);
+            error_log('local_grupomakro_core learningplancourse_added: ' . $e->getMessage());
             return false;
         }
     }
