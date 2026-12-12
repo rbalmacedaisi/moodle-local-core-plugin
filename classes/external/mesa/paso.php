@@ -22,25 +22,27 @@ class paso extends external_api {
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'actorid' => new external_value(PARAM_INT, 'Usuario de Moodle que actúa'),
-            'wsfunction' => new external_value(PARAM_ALPHANUMEXT, 'local_grupomakro_support_*'),
+            // No se llama «wsfunction»: ese nombre lo usa el propio servidor REST de Moodle para elegir la función
+            // y, si se repite, Moodle ejecuta la función de dentro sin pasar por aquí (error invalidparameter).
+            'funcion' => new external_value(PARAM_ALPHANUMEXT, 'local_grupomakro_support_*'),
             'args' => new external_value(PARAM_RAW, 'Parámetros en JSON', VALUE_DEFAULT, '{}'),
             'personal' => new external_value(PARAM_BOOL, 'Personal de la v332 (pide ayuda como los docentes)', VALUE_DEFAULT, false),
         ]);
     }
 
-    public static function execute(int $actorid, string $wsfunction, string $args = '{}', bool $personal = false): array {
-        $p = self::validate_parameters(self::execute_parameters(), compact('actorid', 'wsfunction', 'args', 'personal'));
+    public static function execute(int $actorid, string $funcion, string $args = '{}', bool $personal = false): array {
+        $p = self::validate_parameters(self::execute_parameters(), compact('actorid', 'funcion', 'args', 'personal'));
         self::validate_context(\context_system::instance());
         pasarela::exigir_servicio();
-        if (!pasarela::funcion_permitida($p['wsfunction'])) {
-            throw new \invalid_parameter_exception('wsfunction');
+        if (!pasarela::funcion_permitida($p['funcion'])) {
+            throw new \invalid_parameter_exception('funcion');
         }
         $a = $p['args'] === '' ? [] : json_decode($p['args'], true);
         if (!is_array($a)) {
             throw new \invalid_parameter_exception('args');
         }
         $r = pasarela::como((int)$p['actorid'], function() use ($p, $a) {
-            return external_api::call_external_function($p['wsfunction'], $a);
+            return external_api::call_external_function($p['funcion'], $a);
         }, (bool)$p['personal']);
         if (!empty($r['error'])) {
             $e = $r['exception'] ?? new \stdClass();
