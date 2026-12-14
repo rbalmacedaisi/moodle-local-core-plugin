@@ -185,7 +185,30 @@ class modulos {
             $where[] = 'corecourseid = :curso';
             $p['curso'] = (int)$f['cursoId'];
         }
-        if (!self::es_docente($a) && !self::es_academico($a) && !$a->supervisa()) {
+        if (self::es_docente($a) && !self::es_academico($a) && !$a->supervisa()) {
+            // El docente ve los módulos de las materias que dicta (curso y carrera de sus grupos) y los que redactó.
+            $clases = $DB->get_records_select('gmk_class', 'instructorid = :u1 OR supportinstructorid = :u2',
+                ['u1' => $a->userid, 'u2' => $a->userid], '', 'id, corecourseid, learningplanid');
+            $ors = ['autorid = :yo'];
+            $p['yo'] = $a->userid;
+            $i = 0;
+            foreach ($clases as $c) {
+                if (!(int)$c->corecourseid) {
+                    continue;
+                }
+                $cond = "corecourseid = :dc$i";
+                $p["dc$i"] = (int)$c->corecourseid;
+                $progs = self::progs_de_plan((int)$c->learningplanid);
+                if ($progs) {
+                    [$inp, $pinp] = $DB->get_in_or_equal($progs, SQL_PARAMS_NAMED, "dp{$i}_");
+                    $cond .= " AND prog $inp";
+                    $p += $pinp;
+                }
+                $ors[] = "($cond)";
+                $i++;
+            }
+            $where[] = '(' . implode(' OR ', $ors) . ')';
+        } else if (!self::es_docente($a) && !self::es_academico($a) && !$a->supervisa()) {
             $cursos = array_keys(enrol_get_users_courses($a->userid, true, 'id'));
             if (!$cursos) {
                 return [];
@@ -306,7 +329,8 @@ class modulos {
         $m = self::registro($clave);
         $out = [];
         foreach ($DB->get_records('gmk_aula_modulo_log', ['moduloid' => $m->id], 'timecreated, id') as $l) {
-            $out[] = ['accion' => $l->accion, 'por' => base::nombre_usuario((int)$l->porid), 'nota' => $l->nota, 'ts' => (int)$l->timecreated];
+            $por = $l->accion === 'importado' ? 'Importación ISI' : base::nombre_usuario((int)$l->porid);
+            $out[] = ['accion' => $l->accion, 'por' => $por, 'nota' => $l->nota, 'ts' => (int)$l->timecreated];
         }
         return $out;
     }

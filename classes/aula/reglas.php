@@ -66,7 +66,10 @@ class reglas {
         if ($nota === null || $nota === '') {
             return null;
         }
-        return max(0, min(100, (int)round((float)$nota)));
+        if (!is_numeric($nota) || (float)$nota < 0 || (float)$nota > 100) {
+            throw new regla_exception('tarea_nota', 'La nota va de 0 a 100');
+        }
+        return (int)round((float)$nota);
     }
 
     /** acadTareaNota: nota de la entrega; sin entrega y vencida = 0; si no, pendiente. */

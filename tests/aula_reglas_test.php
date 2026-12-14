@@ -65,8 +65,17 @@ final class aula_reglas_test extends \basic_testcase {
     }
 
     public function test_nota_normalizada_0_100(): void {
-        $this->assertSame(100, reglas::normalizar_nota(130));
-        $this->assertSame(0, reglas::normalizar_nota(-4));
+        foreach ([130, 101, -4, 'abc'] as $mala) {
+            try {
+                reglas::normalizar_nota($mala);
+                $this->fail('Debió rechazar ' . $mala);
+            } catch (regla_exception $e) {
+                $this->assertSame('aula_tarea_nota', $e->errorcode);
+                $this->assertSame('La nota va de 0 a 100', $e->getMessage());
+            }
+        }
+        $this->assertSame(100, reglas::normalizar_nota(100));
+        $this->assertSame(0, reglas::normalizar_nota('0'));
         $this->assertSame(87, reglas::normalizar_nota('86.6'));
         $this->assertNull(reglas::normalizar_nota(''));
     }
