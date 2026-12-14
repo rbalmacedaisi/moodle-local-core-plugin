@@ -65,9 +65,8 @@ if (is_dir($o['origen'])) {
 }
 $cursos = $o['cursos'] ? (json_decode(file_get_contents($o['cursos']), true) ?: []) : [];
 
-$admin = get_admin();
 $r = \local_grupomakro_core\aula\modulos::importar($defs, $o['estado'], (bool)$o['actualizar'], $cursos,
-    (int)$admin->id, !$o['ejecutar']);
+    0, !$o['ejecutar']);
 
 echo ($o['ejecutar'] ? 'IMPORTADO' : 'SIMULACIÓN (usa --ejecutar)') . "\n";
 echo 'Leídos: ' . count($defs) . ' · creados: ' . count($r['creados']) . ' · actualizados: ' . count($r['actualizados'])

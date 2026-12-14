@@ -116,7 +116,9 @@ final class aula_flujo_test extends \advanced_testcase {
 
         $this->falla(fn() => tarea::calificar($this->a($this->doc2), $cid, $cmid, $this->al1->id, 90), 'no_es_tuyo');
         $this->falla(fn() => tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al2->id, 90), 'sin_entrega');
-        tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, 130, 'Bien');
+        $this->falla(fn() => tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, 101), 'tarea_nota');
+        $this->falla(fn() => tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, -5), 'tarea_nota');
+        tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, 100, 'Bien');
         $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
         $this->assertEquals(100, $mia['nota']);
 
@@ -320,9 +322,29 @@ final class aula_flujo_test extends \advanced_testcase {
         $vistos = array_column(modulos::listar($this->a($this->al1), ['cursoId' => $curso]), 'clave');
         $this->assertContains('TCP-MET-1', $vistos);
         $this->assertNotContains('AMB-MET-1', $vistos);
+        // El docente solo ve los módulos de lo que dicta (curso y carrera de su grupo).
+        $delDoc = array_column(modulos::listar($this->a($this->doc)), 'clave');
+        $this->assertContains('TCP-MET-1', $delDoc);
+        $this->assertNotContains('AMB-MET-1', $delDoc);
+        $this->assertNotContains('SIO-1', $delDoc);
+        $this->assertSame('Importación ISI', modulos::historial('TCP-MET-1')[0]['por']);
         // Con el mapa en la configuración manda la configuración.
         set_config('aula_planes_prog', json_encode(['AMB' => 2]), 'local_grupomakro_core');
         $this->assertSame(['AMB'], modulos::progs_de_plan(2));
+    }
+
+    public function test_evaluacion_invalida_no_crea_nada(): void {
+        global $DB;
+        $antes = $DB->count_records('quiz', ['course' => $this->course->id]);
+        try {
+            cuestionario::crear($this->a($this->doc), (int)$this->clase->id, ['etapa' => 25, 'preguntas' => [
+                ['q' => 'Bien', 'options' => ['a', 'b'], 'answer' => 0], ['q' => 'Mal', 'options' => ['a', 'b'], 'answer' => 5]]]);
+            $this->fail('Debió rechazarla');
+        } catch (\local_grupomakro_core\aula\regla_exception $e) {
+            $this->assertSame('aula_pregunta', $e->errorcode);
+            $this->assertStringStartsWith('Marca la respuesta correcta', $e->getMessage());
+        }
+        $this->assertSame($antes, $DB->count_records('quiz', ['course' => $this->course->id]));
     }
 
     public function test_ws_actua_como_usuario_v332(): void {

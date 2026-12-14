@@ -87,9 +87,8 @@ class cuestionario {
      * $p = ['q' => texto, 'options' => [..] | null, 'answer' => índice correcto, 'nombre' => opcional]
      * Con opciones → selección múltiple de única respuesta; sin opciones → pregunta abierta (ensayo).
      */
-    public static function crear_pregunta(\stdClass $cat, array $p, int $autorid): int {
-        global $CFG;
-        self::req();
+    /** Valida una pregunta propia; devuelve [texto, opciones]. */
+    public static function validar_pregunta(array $p): array {
         $texto = trim((string)($p['q'] ?? ''));
         if ($texto === '') {
             throw new regla_exception('pregunta', 'Pregunta sin texto');
@@ -97,6 +96,19 @@ class cuestionario {
         $opciones = array_values(array_filter(array_map('strval', (array)($p['options'] ?? [])), function($o) {
             return trim($o) !== '';
         }));
+        if (count($opciones) >= 2) {
+            $correcta = $p['answer'] ?? null;
+            if (!is_numeric($correcta) || (int)$correcta < 0 || (int)$correcta >= count($opciones)) {
+                throw new regla_exception('pregunta', 'Marca la respuesta correcta de: ' . \core_text::substr($texto, 0, 60));
+            }
+        }
+        return [$texto, $opciones];
+    }
+
+    public static function crear_pregunta(\stdClass $cat, array $p, int $autorid): int {
+        global $CFG;
+        self::req();
+        [$texto, $opciones] = self::validar_pregunta($p);
         $q = new \stdClass();
         $q->category = $cat->id;
         $q->contextid = $cat->contextid;
@@ -184,6 +196,9 @@ class cuestionario {
                 throw new regla_exception('fecha', 'La fecha de cierre ya pasó');
             }
         }
+        foreach ($propias as $p) {
+            self::validar_pregunta((array)$p); // antes de crear nada en Moodle (crear la actividad tarda)
+        }
         $titulo = trim((string)($o['titulo'] ?? '')) ?: ('Evaluación ' . $etapa . ' %');
 
         $res = local_grupomakro_create_express_activity($classid, 'quiz', $titulo, '', [
@@ -194,6 +209,23 @@ class cuestionario {
         if ($cmid <= 0) {
             throw new regla_exception('moodle', 'Moodle no pudo crear la evaluación');
         }
+        try {
+            return self::armar($a, $clase, $cmid, $cierra, $etapa, $banco, $propias);
+        } catch (\Throwable $e) {
+            // Si algo falla después de crear la actividad, no se deja una evaluación vacía en el curso.
+            try {
+                course_delete_module($cmid);
+            } catch (\Throwable $e2) {
+                debugging('No se pudo borrar la evaluación incompleta ' . $cmid . ': ' . $e2->getMessage(), DEBUG_DEVELOPER);
+            }
+            throw $e;
+        }
+    }
+
+    /** Segunda mitad de crear(): preguntas, notas y registro de la evaluación. */
+    private static function armar(actor $a, \stdClass $clase, int $cmid, int $cierra, int $etapa, array $banco, array $propias): array {
+        global $DB;
+        $classid = (int)$clase->id;
         $cm = get_coursemodule_from_id('quiz', $cmid, 0, false, MUST_EXIST);
         $DB->update_record('quiz', (object)['id' => $cm->instance, 'attempts' => 1, 'password' => '',
             'grade' => 100, 'timeclose' => $cierra, 'questionsperpage' => 0, 'navmethod' => 'free']);

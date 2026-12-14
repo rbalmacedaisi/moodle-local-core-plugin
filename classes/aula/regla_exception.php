@@ -17,5 +17,7 @@ class regla_exception extends \moodle_exception {
         parent::__construct('generalexceptionmessage', 'error', '', $mensaje, $codigo);
         // Los web services devuelven errorcode y message: la API ISI lee aula_<codigo> sin depender del modo depuración.
         $this->errorcode = 'aula_' . $codigo;
+        // Sin el prefijo «Excepción - » de generalexceptionmessage: el mensaje de la regla v332 tal cual.
+        $this->message = $mensaje;
     }
 }
