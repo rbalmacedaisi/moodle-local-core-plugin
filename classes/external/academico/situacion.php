@@ -1,8 +1,8 @@
 <?php
 // H6 · WS local_grupomakro_academico_situacion: aplica la situación aprobada por la Gerencia General
 // (Suspendido, Retirado, Expulsado, Egresado o reactivación) en Moodle: deja el hecho en gmk_student_suspension
-// (origin 'isi_v332') y cambia local_learning_users.status. El perfil studentstatus lo escribe la API con
-// local_grupomakro_update_student_status (WS existente). El reflejo en Odoo (x_studio_student_status) lo hace la API.
+// (origin 'isi_v332'), cambia local_learning_users.status y el campo de perfil studentstatus, todo en una transacción.
+// El reflejo en Odoo (x_studio_student_status) lo hace la API.
 namespace local_grupomakro_core\external\academico;
 
 use external_api;
@@ -41,11 +41,20 @@ class situacion extends external_api {
         $cols = $DB->get_columns('gmk_student_suspension');
         if (isset($cols['origin'])) { $s->origin = 'isi_v332'; }
         if (isset($cols['details'])) { $s->details = json_encode(['aprobacion' => $p['aprobacion']]); }
+        // Todo o nada: el hecho, el estado del plan y el campo de perfil studentstatus en una sola transacción.
+        // El perfil se escribe aquí (antes lo hacía la API con update_student_status, que exige manageacademicstatus
+        // y dejaba el cambio a medias si esa segunda llamada fallaba).
+        $tx = $DB->start_delegated_transaction();
         $id = $DB->insert_record('gmk_student_suspension', $s);
         $DB->set_field('local_learning_users', 'status', self::MAPA[$p['estado']], ['userid' => $p['userid']]);
-        return ['id' => (int)$id];
+        $perfil = \local_grupomakro_core\external\student\update_student_status::write_profile_field($p['userid'], 'studentstatus', $p['estado']);
+        $tx->allow_commit();
+        return ['id' => (int)$id, 'perfil' => $perfil ? 1 : 0];
     }
     public static function execute_returns() {
-        return new external_single_structure(['id' => new external_value(PARAM_INT, 'gmk_student_suspension.id')]);
+        return new external_single_structure([
+            'id' => new external_value(PARAM_INT, 'gmk_student_suspension.id'),
+            'perfil' => new external_value(PARAM_INT, '1 si también escribió el campo de perfil studentstatus', VALUE_OPTIONAL),
+        ]);
     }
 }
