@@ -1950,7 +1950,36 @@ const QuizEditor = {
             const t = this.questionTypes.find(x => x.value === type);
             return t ? t.text : type;
         },
+        // Moodle's grading rule for multiple choice, checked before sending so the
+        // teacher gets an explanation instead of Moodle's coding error.
+        multichoiceGradeProblem() {
+            const q = this.newQuestion;
+            if (!q || q.type !== 'multichoice') return '';
+            const fr = (q.answers || [])
+                .filter(a => String(a.text || '').replace(/<[^>]*>/g, '').trim() !== '')
+                .map(a => parseFloat(a.fraction) || 0);
+            if (q.single) {
+                if (!fr.length || Math.max(...fr) < 0.9999) {
+                    return 'Con "Solo una respuesta correcta", una de las opciones debe valer 100%. '
+                        + 'Si la pregunta tiene varias respuestas correctas, elige "Se permiten varias respuestas" '
+                        + 'y reparte el puntaje entre ellas hasta sumar 100%.';
+                }
+            } else {
+                const sum = fr.filter(f => f > 0).reduce((a, b) => a + b, 0);
+                if (Math.abs(sum - 1) > 0.0001) {
+                    return 'Con "Se permiten varias respuestas", las opciones correctas deben sumar 100% '
+                        + '(ahora suman ' + Math.round(sum * 10000) / 100 + '%). Ajusta la calificación de cada opción.';
+                }
+            }
+            return '';
+        },
         async saveQuestion() {
+            const gradeProblem = this.multichoiceGradeProblem();
+            if (gradeProblem) {
+                this.errorDetails = gradeProblem;
+                this.errorDialog = true;
+                return;
+            }
             this.saving = true;
             try {
                 const fd = new FormData();

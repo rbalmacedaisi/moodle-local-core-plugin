@@ -5315,6 +5315,28 @@ try {
                     $question->partiallycorrectfeedback = ['text' => '', 'format' => FORMAT_HTML];
                     $question->incorrectfeedback = ['text' => '', 'format' => FORMAT_HTML];
                     $question->shownumcorrect = 1;
+
+                    // Moodle rejects these with a coding exception ("noticeyesno no longer
+                    // supported"); explain the grading rule to the teacher instead.
+                    $mcfractions = [];
+                    foreach ($data->answers as $ans) {
+                        if (trim(strip_tags((string)($ans->text ?? ''))) !== '') {
+                            $mcfractions[] = (float)($ans->fraction ?? 0);
+                        }
+                    }
+                    if ($question->single) {
+                        if (empty($mcfractions) || max($mcfractions) < 0.9999) {
+                            throw new \Exception('Con "Solo una respuesta correcta", una de las opciones debe valer 100%. '
+                                . 'Si la pregunta tiene varias respuestas correctas, elige "Se permiten varias respuestas" '
+                                . 'y reparte el puntaje entre ellas hasta sumar 100%.');
+                        }
+                    } else {
+                        $mcpositive = array_sum(array_filter($mcfractions, function($f) { return $f > 0; }));
+                        if (abs($mcpositive - 1) > 0.0001) {
+                            throw new \Exception('Con "Se permiten varias respuestas", las opciones correctas deben sumar 100% '
+                                . '(ahora suman ' . round($mcpositive * 100, 2) . '%). Ajusta la calificación de cada opción.');
+                        }
+                    }
                 }
                 elseif ($data->type === 'shortanswer') {
                      $question->usecase = 0; // Case insensitive
