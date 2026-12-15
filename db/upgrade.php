@@ -5349,5 +5349,12 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210180, 'local', 'grupomakro_core');
     }
 
+    // A209 · servicio nuevo local_grupomakro_portales_set_password (sin cambios de tablas; el salto de versión
+    // hace que Moodle registre la función). Agregarla también al servicio externo de la API ISI.
+    // Bloque 20261210051 de db/upgrade-portales.php; la versión del plugin sube a 20261210190.
+    if ($oldversion < 20261210051) {
+        upgrade_plugin_savepoint(true, 20261210051, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

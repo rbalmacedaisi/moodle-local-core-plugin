@@ -2836,4 +2836,12 @@ $functions = array_merge($functions, array(
         'capabilities'  => 'moodle/user:update',
         'ajax'        => false,
     ),
+    'local_grupomakro_portales_set_password' => array(
+        'classname'   => 'local_grupomakro_core\external\portales\set_password',
+        'methodname'  => 'execute',
+        'description' => 'H8 · fija la clave de un alumno o docente con las reglas de la v332 (A209).',
+        'type'        => 'write',
+        'capabilities'  => 'moodle/user:update',
+        'ajax'        => false,
+    ),
 ));
