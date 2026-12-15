@@ -5280,5 +5280,17 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210071, 'local', 'grupomakro_core');
     }
 
+    // 20261210180 · Aula (H7): nombre de quien aprueba/devuelve un módulo (personal sin usuario de Moodle).
+    if ($oldversion < 20261210180) {
+        foreach (['gmk_aula_modulo', 'gmk_aula_modulo_log'] as $t) {
+            $table = new xmldb_table($t);
+            $field = new xmldb_field('pornombre', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, '', 'porid');
+            if ($dbman->table_exists($table) && !$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 20261210180, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

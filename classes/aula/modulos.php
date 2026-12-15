@@ -162,7 +162,7 @@ class modulos {
             'clave' => $m->clave, 'titulo' => $m->titulo, 'prog' => $m->prog, 'materia' => $m->matcode,
             'clase' => (int)$m->classno, 'estado' => $m->estado,
             'autor' => $m->autorid ? base::nombre_usuario((int)$m->autorid) : '',
-            'por' => $m->porid ? base::nombre_usuario((int)$m->porid) : '',
+            'por' => self::nombre_por($m),
             'ts' => (int)$m->timemodified, 'nota' => (string)$m->nota,
             'cursoId' => (int)$m->corecourseid,
             'preguntas' => count($d['test'] ?? []),
@@ -273,7 +273,8 @@ class modulos {
         $m = self::registro($clave);
         reglas::validar_transicion_modulo($m->estado, $estado, $a->rol === 'academico' ? 'academico' : $a->rol,
             self::es_docente($a), $nota);
-        $upd = (object)['id' => $m->id, 'estado' => $estado, 'porid' => $a->userid, 'nota' => $nota, 'timemodified' => time()];
+        $upd = (object)['id' => $m->id, 'estado' => $estado, 'porid' => $a->userid, 'pornombre' => $a->nombre, 'nota' => $nota,
+            'timemodified' => time()];
         if ($estado === 'enviado') {
             $upd->autorid = $a->userid; // v331: el autor es quien lo envía y no se pisa después.
         }
@@ -286,7 +287,7 @@ class modulos {
             }
         }
         $DB->update_record('gmk_aula_modulo', $upd);
-        self::log($m->id, $estado, $a->userid, $nota);
+        self::log($m->id, $estado, $a->userid, $nota, $a->nombre);
         $r = ['ok' => true, 'estado' => $estado];
         if ($estado === 'aprobado') {
             $r['banco'] = self::sincronizar_banco(self::registro($clave), $a->userid);
@@ -305,7 +306,7 @@ class modulos {
             throw new regla_exception('curso', 'El curso no existe en Moodle');
         }
         $DB->set_field('gmk_aula_modulo', 'corecourseid', $courseid, ['id' => $m->id]);
-        self::log($m->id, 'vinculado:' . $courseid, $a->userid, '');
+        self::log($m->id, 'vinculado:' . $courseid, $a->userid, '', $a->nombre);
         return ['ok' => true];
     }
 
@@ -315,7 +316,7 @@ class modulos {
         $rs = $DB->get_records('gmk_aula_modulo', ['estado' => 'devuelto', 'autorid' => $a->userid]);
         $out = [];
         foreach ($rs as $m) {
-            $out[] = ['clave' => $m->clave, 'titulo' => $m->titulo, 'por' => base::nombre_usuario((int)$m->porid),
+            $out[] = ['clave' => $m->clave, 'titulo' => $m->titulo, 'por' => self::nombre_por($m),
                 'ts' => (int)$m->timemodified, 'nota' => $m->nota, 'visto' => (bool)$m->avisovisto];
             if ($marcarvisto && !$m->avisovisto) {
                 $DB->set_field('gmk_aula_modulo', 'avisovisto', 1, ['id' => $m->id]);
@@ -329,15 +330,24 @@ class modulos {
         $m = self::registro($clave);
         $out = [];
         foreach ($DB->get_records('gmk_aula_modulo_log', ['moduloid' => $m->id], 'timecreated, id') as $l) {
-            $por = $l->accion === 'importado' ? 'Importación ISI' : base::nombre_usuario((int)$l->porid);
+            $por = $l->accion === 'importado' ? 'Importación ISI' : self::nombre_por($l);
             $out[] = ['accion' => $l->accion, 'por' => $por, 'nota' => $l->nota, 'ts' => (int)$l->timecreated];
         }
         return $out;
     }
 
-    private static function log(int $moduloid, string $accion, int $porid, string $nota): void {
+    /** Quien actuó: el nombre de la v332 si lo trajo la API (personal sin usuario de Moodle); si no, el usuario de Moodle. */
+    private static function nombre_por(\stdClass $r): string {
+        if (!empty($r->pornombre)) {
+            return (string)$r->pornombre;
+        }
+        return !empty($r->porid) ? base::nombre_usuario((int)$r->porid) : '';
+    }
+
+    private static function log(int $moduloid, string $accion, int $porid, string $nota, string $pornombre = ''): void {
         global $DB;
         $DB->insert_record('gmk_aula_modulo_log', (object)['moduloid' => $moduloid, 'accion' => $accion, 'porid' => $porid,
+            'pornombre' => $pornombre,
             'nota' => $nota, 'timecreated' => time()]);
     }
 
