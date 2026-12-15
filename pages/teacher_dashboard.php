@@ -56,7 +56,7 @@ $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/QuizCre
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/quizeditor/QuestionBankDialog.js'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/quizeditor/TypeEditors.js'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/quizeditor/ClozeWizard.js'), true);
-$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/QuizEditor.js?v=20261215001'), true);
+$PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/QuizEditor.js?v=20261215002'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AttendancePanel.js?v=20260709001'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AttendanceMatrix.js?v=20261021002'), true);
 $PAGE->requires->js(new moodle_url('/local/grupomakro_core/js/components/AssignmentExtensions.js?v=20261001142'), true);

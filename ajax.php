@@ -5286,6 +5286,26 @@ try {
                         html_entity_decode(strip_tags((string)$question->questiontext['text']), ENT_QUOTES, 'UTF-8')));
                     $question->name = $plain !== '' ? shorten_text($plain, 60) : 'Pregunta';
                 }
+                // Errors the teacher can fix go out with code 4220 and are shown as-is.
+                $qtextraw = (string)$question->questiontext['text'];
+                if (trim(strip_tags($qtextraw)) === '' && stripos($qtextraw, '<img') === false) {
+                    throw new \Exception('Falta el enunciado. Escribe el texto de la pregunta y vuelve a guardar.', 4220);
+                }
+                if (in_array($data->type, ['shortanswer', 'numerical'], true)) {
+                    $accepted = [];
+                    foreach (($data->answers ?? []) as $ans) {
+                        if (trim(strip_tags((string)($ans->text ?? ''))) !== '') {
+                            $accepted[] = (float)($ans->fraction ?? 0);
+                        }
+                    }
+                    if (!$accepted) {
+                        throw new \Exception('Falta la respuesta correcta. Escribe al menos una respuesta aceptada.', 4220);
+                    }
+                    if (max($accepted) < 0.9999) {
+                        throw new \Exception('Una de las respuestas aceptadas debe valer 100%. '
+                            . 'Cambia la calificación de la respuesta correcta a 100%.', 4220);
+                    }
+                }
                 $question->defaultmark = isset($data->defaultmark) ? $data->defaultmark : 1;
                 $question->category = $cat->id;
                 $question->timecreated = time();
@@ -5332,17 +5352,21 @@ try {
                             $mcfractions[] = (float)($ans->fraction ?? 0);
                         }
                     }
+                    if (count($mcfractions) < 2) {
+                        throw new \Exception('Una pregunta de opción múltiple necesita al menos 2 opciones con texto. '
+                            . 'Agrega las opciones que faltan.', 4220);
+                    }
                     if ($question->single) {
                         if (empty($mcfractions) || max($mcfractions) < 0.9999) {
                             throw new \Exception('Con "Solo una respuesta correcta", una de las opciones debe valer 100%. '
                                 . 'Si la pregunta tiene varias respuestas correctas, elige "Se permiten varias respuestas" '
-                                . 'y reparte el puntaje entre ellas hasta sumar 100%.');
+                                . 'y reparte el puntaje entre ellas hasta sumar 100%.', 4220);
                         }
                     } else {
                         $mcpositive = array_sum(array_filter($mcfractions, function($f) { return $f > 0; }));
                         if (abs($mcpositive - 1) > 0.0001) {
                             throw new \Exception('Con "Se permiten varias respuestas", las opciones correctas deben sumar 100% '
-                                . '(ahora suman ' . round($mcpositive * 100, 2) . '%). Ajusta la calificación de cada opción.');
+                                . '(ahora suman ' . round($mcpositive * 100, 2) . '%). Ajusta la calificación de cada opción.', 4220);
                         }
                     }
                 }
@@ -5960,11 +5984,32 @@ try {
                 $response = ['status' => 'success', 'id' => $newq->id];
 
             } catch (Throwable $e) {
-                // Return clear error message
-                $response = ['status' => 'error', 'message' => 'Error al guardar: ' . $e->getMessage()];
-                if (debugging()) {
-                    $response['debug'] = $e->getTraceAsString();
+                // Tell the teacher what to do; technical text only goes in 'detail' for support.
+                $dbg = ($e instanceof moodle_exception && !empty($e->debuginfo)) ? (string)$e->debuginfo : '';
+                $detail = get_class($e) . ': ' . $e->getMessage() . ($dbg !== '' ? ' | ' . $dbg : '');
+                if ($e->getCode() === 4220) {
+                    $response = ['status' => 'error', 'kind' => 'validation', 'message' => $e->getMessage()];
+                } else if ($e instanceof dml_write_exception && stripos($dbg, 'Incorrect string value') !== false) {
+                    $response = ['status' => 'error', 'kind' => 'validation', 'message' =>
+                        'La pregunta tiene un símbolo que el sistema no acepta (suele pasar con emojis o símbolos '
+                        . 'copiados de Word o PDF). Bórralo o escríbelo de nuevo y vuelve a guardar.'];
+                } else if ($e instanceof dml_write_exception && stripos($dbg, 'Data too long') !== false) {
+                    $response = ['status' => 'error', 'kind' => 'validation', 'message' =>
+                        'Uno de los textos es demasiado largo (el "Nombre identificador" admite hasta 255 caracteres). '
+                        . 'Acórtalo y vuelve a guardar.'];
+                } else if ($e instanceof moodle_exception && in_array($e->errorcode, ['invalidsesskey', 'requireloginerror'], true)) {
+                    $response = ['status' => 'error', 'kind' => 'system', 'message' =>
+                        'Tu sesión se cerró. Copia el texto de la pregunta, recarga la página, inicia sesión de nuevo y vuelve a crearla.'];
+                } else if ($e instanceof required_capability_exception) {
+                    $response = ['status' => 'error', 'kind' => 'system', 'message' =>
+                        'Tu usuario no tiene permiso para editar este examen. Si eres el docente de la clase, avisa a coordinación o a soporte.'];
+                } else {
+                    $response = ['status' => 'error', 'kind' => 'system', 'message' =>
+                        'No se pudo guardar la pregunta por un error del sistema; no es algo que tengas que corregir tú. '
+                        . 'Copia el detalle de abajo y envíalo a soporte. La pregunta sigue en pantalla.'];
                 }
+                $response['detail'] = core_text::substr($detail, 0, 600);
+                error_log('GMK_QUIZ_SAVE_ERROR cmid=' . ($cmid ?? 0) . ' user=' . $USER->id . ' ' . $detail);
             }
             break;
 

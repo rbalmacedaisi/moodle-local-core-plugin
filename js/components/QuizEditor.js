@@ -1139,9 +1139,13 @@ const QuizEditor = {
             <!-- Error Dialog -->
             <v-dialog v-model="errorDialog" max-width="600px">
                 <v-card>
-                    <v-card-title class="headline error--text">Error al Guardar</v-card-title>
+                    <v-card-title class="headline" :class="errorKind === 'validation' ? 'warning--text' : 'error--text'">
+                        {{ errorKind === 'validation' ? 'Revisa la pregunta antes de guardar' : 'No se pudo guardar la pregunta' }}
+                    </v-card-title>
                     <v-card-text>
-                        <p>Ocurrió un error al procesar su solicitud. Por favor, copie el siguiente detalle y repórtelo al soporte técnico:</p>
+                        <p class="text-body-1" style="white-space: pre-line;">{{ errorMessage }}</p>
+                        <template v-if="errorKind !== 'validation' && errorDetails">
+                        <p class="mb-1">Detalle para soporte:</p>
                         <v-textarea
                             v-model="errorDetails"
                             outlined
@@ -1150,6 +1154,7 @@ const QuizEditor = {
                             class="font-family-monospace"
                             style="font-family: monospace; font-size: 12px;"
                         ></v-textarea>
+                        </template>
                     </v-card-text>
                     <v-card-actions>
                         <v-spacer></v-spacer>
@@ -1310,6 +1315,8 @@ const QuizEditor = {
         ],
         errorDialog: false,
         errorDetails: '',
+        errorMessage: '',
+        errorKind: 'validation',
         draggingIndex: -1,
         dragOffset: { x: 0, y: 0 },
 
@@ -1973,11 +1980,49 @@ const QuizEditor = {
             }
             return '';
         },
+        showSaveError(kind, message, details) {
+            this.errorKind = kind;
+            this.errorMessage = message;
+            this.errorDetails = details || '';
+            this.errorDialog = true;
+        },
+        // Checks the teacher can fix before sending; each message says what to do.
+        questionProblem() {
+            const q = this.newQuestion || {};
+            const plain = v => String(v || '').replace(/<(?!img)[^>]*>/gi, '').replace(/&nbsp;/g, ' ').trim();
+            if (!plain(q.questiontext)) {
+                return 'Falta el enunciado. Escribe el texto de la pregunta y vuelve a guardar.';
+            }
+            const answers = (q.answers || []).filter(a => plain(a.text) !== '');
+            if (q.type === 'multichoice') {
+                if (answers.length < 2) {
+                    return 'Una pregunta de opción múltiple necesita al menos 2 opciones con texto. Agrega las opciones que faltan.';
+                }
+                return this.multichoiceGradeProblem();
+            }
+            if (q.type === 'shortanswer' || q.type === 'numerical') {
+                if (!answers.length) {
+                    return 'Falta la respuesta correcta. Escribe al menos una respuesta aceptada.';
+                }
+                if (Math.max(...answers.map(a => parseFloat(a.fraction) || 0)) < 0.9999) {
+                    return 'Una de las respuestas aceptadas debe valer 100%. Cambia la calificación de la respuesta correcta a 100%.';
+                }
+                if (q.type === 'numerical' && answers.some(a => plain(a.text) !== '*' && isNaN(parseFloat(String(a.text).replace(',', '.'))))) {
+                    return 'En una pregunta numérica la respuesta debe ser un número (por ejemplo 12.5). Corrige la respuesta.';
+                }
+            }
+            if (q.type === 'match') {
+                const pairs = (q.subquestions || []).filter(sq => plain(sq.text) && plain(sq.answer));
+                if (pairs.length < 2) {
+                    return 'El emparejamiento necesita al menos 2 parejas completas (pregunta y respuesta). Completa las parejas que faltan.';
+                }
+            }
+            return '';
+        },
         async saveQuestion() {
-            const gradeProblem = this.multichoiceGradeProblem();
-            if (gradeProblem) {
-                this.errorDetails = gradeProblem;
-                this.errorDialog = true;
+            const problem = this.questionProblem();
+            if (problem) {
+                this.showSaveError('validation', problem);
                 return;
             }
             this.saving = true;
@@ -1998,14 +2043,22 @@ const QuizEditor = {
                     this.showAddQuestionDialog = false;
                     this.fetchQuestions();
                     this.resetNewQuestion();
+                } else if (response.data && typeof response.data === 'object') {
+                    const d = response.data;
+                    this.showSaveError(d.kind === 'validation' ? 'validation' : 'system',
+                        d.message || 'No se pudo guardar la pregunta.', d.detail || '');
                 } else {
-                    let msg = (response.data && response.data.message) ? response.data.message : 'Unknown Error';
-                    this.errorDetails = `Error: ${msg}`;
-                    this.errorDialog = true;
+                    // An HTML page instead of JSON: almost always an expired session.
+                    this.showSaveError('system',
+                        'Tu sesión se cerró. Copia el texto de la pregunta, recarga la página, inicia sesión de nuevo y vuelve a crearla.',
+                        String(response.data || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300));
                 }
             } catch (error) {
-                this.errorDetails = `Error: ${error.toString()}`;
-                this.errorDialog = true;
+                const offline = !error.response;
+                this.showSaveError('system', offline
+                    ? 'No hubo conexión con el servidor. Revisa tu internet y vuelve a pulsar Guardar (la pregunta sigue en pantalla).'
+                    : 'El servidor no respondió correctamente. Espera un momento y vuelve a pulsar Guardar; si se repite, envía el detalle a soporte.',
+                    error.toString());
             } finally {
                 this.saving = false;
             }
