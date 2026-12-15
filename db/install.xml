@@ -2738,6 +2738,7 @@
         <FIELD NAME="estado" TYPE="char" LENGTH="12" NOTNULL="true" DEFAULT="borrador" SEQUENCE="false"/>
         <FIELD NAME="autorid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="porid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="pornombre" TYPE="char" LENGTH="255" NOTNULL="true" DEFAULT="" SEQUENCE="false" COMMENT="Nombre de la persona de la v332 que actuó (personal sin usuario de Moodle)"/>
         <FIELD NAME="nota" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="avisovisto" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="1" SEQUENCE="false"/>
         <FIELD NAME="corecourseid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
@@ -2760,6 +2761,7 @@
         <FIELD NAME="moduloid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="accion" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
         <FIELD NAME="porid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="pornombre" TYPE="char" LENGTH="255" NOTNULL="true" DEFAULT="" SEQUENCE="false" COMMENT="Nombre de la persona de la v332 que actuó (personal sin usuario de Moodle)"/>
         <FIELD NAME="nota" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
       </FIELDS>

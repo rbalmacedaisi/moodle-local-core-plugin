@@ -52,6 +52,9 @@ class api extends external_api {
         $p = self::validate_parameters(call_user_func([self::class, $metodo . '_parameters']), $args);
         self::validate_context(\context_system::instance());
         $a = actor::resolver((int)$p['actorid'], (string)$p['rol']);
+        if (!empty($p['actornombre']) && has_capability('local/grupomakro_core:aula_actuar_como', \context_system::instance())) {
+            $a->nombre = \core_text::substr(clean_param($p['actornombre'], PARAM_TEXT), 0, 255);
+        }
         return ['datos' => json_encode($fn($a, $p), JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION)];
     }
 
@@ -387,11 +390,12 @@ class api extends external_api {
             'clave' => new external_value(PARAM_RAW, ''),
             'estado' => new external_value(PARAM_ALPHA, 'enviado|aprobado|devuelto'),
             'nota' => new external_value(PARAM_RAW, '', VALUE_DEFAULT, ''),
+            'actornombre' => new external_value(PARAM_TEXT, 'Nombre de la persona de la v332 que actúa', VALUE_DEFAULT, ''),
         ] + self::comunes());
     }
 
-    public static function modulo_estado($clave, $estado, $nota = '', $actorid = 0, $rol = ''): array {
-        return self::correr('modulo_estado', ['clave' => $clave, 'estado' => $estado, 'nota' => $nota, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+    public static function modulo_estado($clave, $estado, $nota = '', $actornombre = '', $actorid = 0, $rol = ''): array {
+        return self::correr('modulo_estado', ['clave' => $clave, 'estado' => $estado, 'nota' => $nota, 'actornombre' => $actornombre, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
             return modulos::cambiar_estado($a, $p["clave"], $p["estado"], $p["nota"]);
         });
     }
@@ -405,11 +409,12 @@ class api extends external_api {
         return new external_function_parameters([
             'clave' => new external_value(PARAM_RAW, ''),
             'courseid' => new external_value(PARAM_INT, ''),
+            'actornombre' => new external_value(PARAM_TEXT, 'Nombre de la persona de la v332 que actúa', VALUE_DEFAULT, ''),
         ] + self::comunes());
     }
 
-    public static function modulo_vincular($clave, $courseid, $actorid = 0, $rol = ''): array {
-        return self::correr('modulo_vincular', ['clave' => $clave, 'courseid' => $courseid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+    public static function modulo_vincular($clave, $courseid, $actornombre = '', $actorid = 0, $rol = ''): array {
+        return self::correr('modulo_vincular', ['clave' => $clave, 'courseid' => $courseid, 'actornombre' => $actornombre, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
             return modulos::vincular_curso($a, $p["clave"], $p["courseid"]);
         });
     }

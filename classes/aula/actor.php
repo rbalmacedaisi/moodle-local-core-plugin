@@ -17,6 +17,9 @@ class actor {
     /** Roles que pueden ver (no operar) cualquier grupo. */
     const ROLES_SUPERVISION = ['academico', 'gerencia', 'ti', 'registros', 'dev'];
 
+    /** @var string nombre de la persona de la v332 (solo lo fija el usuario de servicio) */
+    public $nombre = '';
+
     public function __construct(int $userid, string $rol = '') {
         $this->userid = $userid;
         $this->rol = $rol;

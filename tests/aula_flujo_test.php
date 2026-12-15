@@ -313,7 +313,12 @@ final class aula_flujo_test extends \advanced_testcase {
         // Materia general compartida (mismo curso) entre TCP y AMB: cada grupo ve y evalúa solo lo de su carrera.
         $curso = (int)$this->course->id;
         modulos::importar(['AMB-MET-1' => $defs['AMB-MET-1']], 'enviado', true, ['AMB-MET' => $curso], 2);
+        $acad->nombre = 'Ana Académica'; // personal de la v332 que actúa con el usuario de servicio
         modulos::cambiar_estado($acad, 'AMB-MET-1', 'aprobado');
+        $this->assertSame('Ana Académica', modulos::obtener($acad, 'AMB-MET-1')['por']);
+        $hist = modulos::historial('AMB-MET-1');
+        $this->assertSame('Ana Académica', end($hist)['por']);
+        $acad->nombre = '';
         $DB->set_field('gmk_class', 'learningplanid', 2, ['id' => $this->clase->id]); // plan 2 = TCP
         $clase = $DB->get_record('gmk_class', ['id' => $this->clase->id]);
         $tcp = $DB->get_fieldset_sql("SELECT p.questionid FROM {gmk_aula_pregunta} p JOIN {gmk_aula_modulo} m ON m.id = p.moduloid

@@ -276,3 +276,4 @@ $plugin->version   = 20261210140;         // H14 mesa de ayuda en la v332: capac
 $plugin->version   = 20261210150;         // H10: web service local_grupomakro_planificacion_publish_intensive (cohortes intensivas de Buceo como clases del periodo, con publisher::create_group_class).
 $plugin->version   = 20261210160;         // H14 (provisional): Finanzas deja WhatsApp y atiende en la mesa de ayuda (upgrade convierte el área en interna con temas); la restricción por mora lleva al área Finanzas de la mesa.
 $plugin->version   = 20261210170;         // H6: WS local_grupomakro_academico_emitir_folio, folio consecutivo atómico de constancias (contador por prefijo y año con bloqueo; conserva los folios emitidos).
+$plugin->version   = 20261210180;         // H7 aula: gmk_aula_modulo(.pornombre) y gmk_aula_modulo_log(.pornombre) guardan el nombre de la persona de la v332 que aprueba o devuelve (el personal actua con el usuario de servicio).
