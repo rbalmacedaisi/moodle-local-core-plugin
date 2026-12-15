@@ -5276,8 +5276,16 @@ try {
                 }
 
                 $question->qtype = $data->type;
-                $question->name = $data->name;
                 $question->questiontext = ['text' => isset($data->questiontext) ? $data->questiontext : (isset($data->text) ? $data->text : ''), 'format' => FORMAT_HTML];
+                // Empty name: Moodle would build it from the first BYTE of the text (we pass the
+                // same object as question and form), so a text starting with "¿" yields an invalid
+                // UTF-8 name and the insert fails ("Error escribiendo a la base de datos").
+                $question->name = trim((string)($data->name ?? ''));
+                if ($question->name === '') {
+                    $plain = trim(preg_replace('/\s+/u', ' ',
+                        html_entity_decode(strip_tags((string)$question->questiontext['text']), ENT_QUOTES, 'UTF-8')));
+                    $question->name = $plain !== '' ? shorten_text($plain, 60) : 'Pregunta';
+                }
                 $question->defaultmark = isset($data->defaultmark) ? $data->defaultmark : 1;
                 $question->category = $cat->id;
                 $question->timecreated = time();
