@@ -10313,9 +10313,11 @@ function gmk_batch_weighted_grades(int $classId, array $userIds): array {
     foreach ($gitems as $gi) {
         $gid = (int)$gi->id;
         if ($cagg === 10 || $cagg === 2) {
+            // Weighted mean with every weight at 0 (many migrated classes): equal weights, a simple mean of the items
+            // (Ramiro, 16-dic-2026: migrated groups close with Moodle's final grade).
             $weightPctById[$gid] = $rawWeightSum > 0
                 ? ((float)$gi->aggregationcoef / $rawWeightSum) * 100
-                : 0.0;
+                : 100.0 / count($gitems);
         } else {
             $weightPctById[$gid] = (float)$gi->aggregationcoef2 * 100;
         }
@@ -10969,6 +10971,10 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
     $wsum = ($cagg === 10 || $cagg === 2)
         ? array_sum(array_column((array)$gitems, 'aggregationcoef'))
         : 100.0 * array_sum(array_column((array)$gitems, 'aggregationcoef2'));
+    // Weighted mean with every weight at 0: gmk_batch_weighted_grades uses equal weights, so the close is valid.
+    if (($cagg === 10 || $cagg === 2) && abs($wsum) < 0.0001) {
+        $wsum = 100.0;
+    }
     if (abs($wsum - 100.0) > 0.5) {
         return ['ok' => false,
                 'error' => "Las ponderaciones suman {$wsum}% — deben sumar exactamente 100%."];
