@@ -5377,5 +5377,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210200, 'local', 'grupomakro_core');
     }
 
+    // 20261210210 · Aula (H7): foros del grupo desde la v332 (4 WS local_grupomakro_aula_foro*). Sin tablas.
+    if ($oldversion < 20261210210) {
+        upgrade_plugin_savepoint(true, 20261210210, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

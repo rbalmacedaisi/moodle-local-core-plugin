@@ -13,6 +13,7 @@ require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
 use local_grupomakro_core\aula\actor;
 use local_grupomakro_core\aula\componentes;
 use local_grupomakro_core\aula\contenido;
+use local_grupomakro_core\aula\foro;
 use local_grupomakro_core\aula\cuestionario;
 use local_grupomakro_core\aula\modulos;
 use local_grupomakro_core\aula\regla_exception;
@@ -173,6 +174,43 @@ final class aula_flujo_test extends \advanced_testcase {
         tarea::anular($ac, $cid, $cm2, 'Duplicada con la tarea anterior');
         $fila = array_column(tarea::listar($this->a($this->doc), $cid), null, 'cmid')[$cm2];
         $this->assertSame('Coordinación Académica', $fila['anulacion']['por']);
+    }
+
+    /** Capacitación (16-dic): foros del grupo desde la v332 sobre mod_forum. */
+    public function test_foros_crear_y_participar(): void {
+        $cid = (int)$this->clase->id;
+        $this->falla(fn() => foro::crear($this->a($this->al1), $cid, 'Debate'), 'no_es_tuyo');
+        $this->falla(fn() => foro::crear($this->a($this->doc), $cid, '  '), 'titulo');
+        $cm = foro::crear($this->a($this->doc), $cid, 'Debate de presión', "Comenta un ejemplo\n\nde tu oficio")['cmid'];
+        $l = foro::listar($this->a($this->al1), $cid);
+        $this->assertSame('alumno', $l['rol']);
+        $this->assertSame([$cm], array_column($l['foros'], 'cmid'));
+        $this->falla(fn() => foro::listar($this->a($this->ajeno), $cid), 'no_es_tuyo');
+
+        $this->falla(fn() => foro::publicar($this->a($this->al1), $cid, $cm, 'Hola a todos', ''), 'foro_vacio');
+        $this->falla(fn() => foro::publicar($this->a($this->al1), $cid, $cm, ' ', 'Tema'), 'foro_vacio');
+        $this->falla(fn() => foro::publicar($this->a($this->ajeno), $cid, $cm, 'Hola', 'Tema'), 'no_es_tuyo');
+        $this->falla(fn() => foro::publicar($this->a($this->doc2, 'academico'), $cid, $cm, 'Hola', 'Tema'), 'no_es_tuyo');
+        $t = foro::publicar($this->a($this->al1), $cid, $cm, "En buceo <b>la presión</b> sube 1 ata cada 10 m", 'Mi ejemplo')['tema'];
+        $det = foro::detalle($this->a($this->doc), $cid, $cm);
+        $this->assertCount(1, $det['temas']);
+        $primero = $det['temas'][0]['mensajes'][0];
+        $this->assertSame((int)$this->al1->id, $primero['autorId']);
+        $this->assertStringContainsString('&lt;b&gt;', $primero['mensaje'], 'el texto del alumno se guarda escapado');
+        $r = foro::publicar($this->a($this->doc), $cid, $cm, 'Muy bien, ¿y a 30 m?', '', $primero['id']);
+        $this->assertSame($t, $r['tema']);
+        foro::publicar($this->a($this->al2), $cid, $cm, '4 ata en total', '', $r['id']);
+        $det = foro::detalle($this->a($this->al2), $cid, $cm);
+        $ms = $det['temas'][0]['mensajes'];
+        $this->assertCount(3, $ms);
+        $this->assertTrue($ms[1]['esDocente']);
+        $this->assertSame($r['id'], $ms[2]['responde']);
+        $this->assertTrue($ms[2]['mio']);
+        $this->falla(fn() => foro::publicar($this->a($this->al1), $cid, $cm, 'x y', '', 999999), 'foro_mensaje');
+        $sup = foro::detalle($this->a($this->doc2, 'academico'), $cid, $cm);
+        $this->assertFalse($sup['puedeEscribir']);
+        $l = foro::listar($this->a($this->doc), $cid);
+        $this->assertSame([1, 3], [$l['foros'][0]['temas'], $l['foros'][0]['mensajes']]);
     }
 
     public function test_evaluacion_con_preguntas_propias(): void {
