@@ -5387,5 +5387,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210220, 'local', 'grupomakro_core');
     }
 
+    // 20261210221 · A295 (S318): plan_agregar en lote. Sin tablas.
+    if ($oldversion < 20261210221) {
+        upgrade_plugin_savepoint(true, 20261210221, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
