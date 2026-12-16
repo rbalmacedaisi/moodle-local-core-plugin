@@ -10,4 +10,7 @@ return [
     'local_grupomakro_academico_retirar' => $base + ['classname' => 'local_grupomakro_core\external\academico\retirar', 'type' => 'write', 'description' => 'H6: retira al alumno del grupo sin borrar notas'],
     'local_grupomakro_academico_emitir_folio' => $base + ['classname' => 'local_grupomakro_core\external\academico\emitir_folio', 'type' => 'write', 'description' => 'H6: folio consecutivo atómico (PREF-AAAA-NNNN) y alta del documento'],
     'local_grupomakro_academico_situacion' => $base + ['classname' => 'local_grupomakro_core\external\academico\situacion', 'type' => 'write', 'description' => 'H6: aplica la situación del alumno aprobada por la Gerencia'],
+    // A295 (16-dic): TI agrega o quita materias del plan de estudios desde la v332.
+    'local_grupomakro_academico_plan_agregar' => ['classname' => 'local_grupomakro_core\\external\\academico\\plan_materia', 'methodname' => 'agregar', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'A295: agrega una materia al plan (catálogo, plan de aprendizaje y avance de los alumnos)'],
+    'local_grupomakro_academico_plan_quitar' => ['classname' => 'local_grupomakro_core\\external\\academico\\plan_materia', 'methodname' => 'quitar', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'A295: quita una materia del plan; conserva el historial de notas'],
 ];

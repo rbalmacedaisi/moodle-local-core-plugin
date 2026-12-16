@@ -5382,5 +5382,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210210, 'local', 'grupomakro_core');
     }
 
+    // 20261210220 · A295: WS local_grupomakro_academico_plan_agregar y plan_quitar. Sin tablas.
+    if ($oldversion < 20261210220) {
+        upgrade_plugin_savepoint(true, 20261210220, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
