@@ -25,6 +25,7 @@ use local_grupomakro_core\aula\grupos;
 use local_grupomakro_core\aula\modulos;
 use local_grupomakro_core\aula\regla_exception;
 use local_grupomakro_core\aula\tarea;
+use local_grupomakro_core\aula\foro;
 
 class api extends external_api {
 
@@ -492,6 +493,76 @@ class api extends external_api {
     }
 
     public static function bbb_entrar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_foros_listar / foro_crear / foro_detalle / foro_publicar (capacitación 16-dic)
+    public static function foros_listar_parameters(): external_function_parameters {
+        return new external_function_parameters(['classid' => new external_value(PARAM_INT, '')] + self::comunes());
+    }
+
+    public static function foros_listar($classid, $actorid = 0, $rol = ''): array {
+        return self::correr('foros_listar', ['classid' => $classid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return foro::listar($a, $p["classid"]);
+        });
+    }
+
+    public static function foros_listar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    public static function foro_crear_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, ''),
+            'titulo' => new external_value(PARAM_TEXT, ''),
+            'descripcion' => new external_value(PARAM_RAW, '', VALUE_DEFAULT, ''),
+        ] + self::comunes());
+    }
+
+    public static function foro_crear($classid, $titulo, $descripcion = '', $actorid = 0, $rol = ''): array {
+        return self::correr('foro_crear', ['classid' => $classid, 'titulo' => $titulo, 'descripcion' => $descripcion, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return foro::crear($a, $p["classid"], $p["titulo"], $p["descripcion"]);
+        });
+    }
+
+    public static function foro_crear_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    public static function foro_detalle_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, ''),
+            'cmid' => new external_value(PARAM_INT, ''),
+        ] + self::comunes());
+    }
+
+    public static function foro_detalle($classid, $cmid, $actorid = 0, $rol = ''): array {
+        return self::correr('foro_detalle', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return foro::detalle($a, $p["classid"], $p["cmid"]);
+        });
+    }
+
+    public static function foro_detalle_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    public static function foro_publicar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, ''),
+            'cmid' => new external_value(PARAM_INT, ''),
+            'mensaje' => new external_value(PARAM_RAW, 'texto plano'),
+            'asunto' => new external_value(PARAM_TEXT, 'tema nuevo', VALUE_DEFAULT, ''),
+            'respondea' => new external_value(PARAM_INT, 'id del mensaje al que responde (0 = tema nuevo)', VALUE_DEFAULT, 0),
+        ] + self::comunes());
+    }
+
+    public static function foro_publicar($classid, $cmid, $mensaje, $asunto = '', $respondea = 0, $actorid = 0, $rol = ''): array {
+        return self::correr('foro_publicar', ['classid' => $classid, 'cmid' => $cmid, 'mensaje' => $mensaje, 'asunto' => $asunto, 'respondea' => $respondea, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return foro::publicar($a, $p["classid"], $p["cmid"], $p["mensaje"], $p["asunto"], $p["respondea"]);
+        });
+    }
+
+    public static function foro_publicar_returns(): external_single_structure {
         return self::salida();
     }
 }

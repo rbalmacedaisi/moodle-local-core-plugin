@@ -279,3 +279,4 @@ $plugin->version   = 20261210170;         // H6: WS local_grupomakro_academico_e
 $plugin->version   = 20261210180;         // H7 aula: gmk_aula_modulo(.pornombre) y gmk_aula_modulo_log(.pornombre) guardan el nombre de la persona de la v332 que aprueba o devuelve (el personal actua con el usuario de servicio).
 $plugin->version   = 20261210190;         // H8 (A209): WS local_grupomakro_portales_set_password (fija la clave de un alumno o docente con las reglas de la v332; sin cambios de tablas).
 $plugin->version   = 20261210200;         // H7 aula (A.5): anular una tarea publicada con motivo, sin borrar entregas (gmk_aula_tarea.anulada*, WS local_grupomakro_aula_tarea_anular).
+$plugin->version   = 20261210210;         // H7 aula: foros del grupo desde la v332 (WS local_grupomakro_aula_foros_listar, foro_crear, foro_detalle, foro_publicar; sin tablas).
