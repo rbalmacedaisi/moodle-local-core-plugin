@@ -207,6 +207,26 @@ class api extends external_api {
         return self::salida();
     }
 
+    // ---- local_grupomakro_aula_tarea_anular: anula una tarea publicada, con motivo (conserva entregas)
+    public static function tarea_anular_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, ''),
+            'cmid' => new external_value(PARAM_INT, ''),
+            'motivo' => new external_value(PARAM_TEXT, 'Motivo obligatorio (10–500)'),
+            'actornombre' => new external_value(PARAM_TEXT, 'Nombre de la persona de la v332 que actúa', VALUE_DEFAULT, ''),
+        ] + self::comunes());
+    }
+
+    public static function tarea_anular($classid, $cmid, $motivo, $actornombre = '', $actorid = 0, $rol = ''): array {
+        return self::correr('tarea_anular', ['classid' => $classid, 'cmid' => $cmid, 'motivo' => $motivo, 'actornombre' => $actornombre, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return tarea::anular($a, $p["classid"], $p["cmid"], $p["motivo"]);
+        });
+    }
+
+    public static function tarea_anular_returns(): external_single_structure {
+        return self::salida();
+    }
+
     // ---- local_grupomakro_aula_evals_listar: Evaluaciones del grupo
     public static function evals_listar_parameters(): external_function_parameters {
         return new external_function_parameters([

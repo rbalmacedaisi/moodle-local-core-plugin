@@ -44,6 +44,18 @@ class reglas {
         }
     }
 
+    /** Anular una tarea publicada: motivo obligatorio (mín. 10 caracteres, máx. 500). Devuelve el motivo limpio. */
+    public static function validar_motivo_anulacion(string $motivo): string {
+        $m = trim(preg_replace('/\s+/u', ' ', $motivo));
+        if (\core_text::strlen($m) < 10) {
+            throw new regla_exception('motivo', 'Escribe el motivo de la anulación (al menos 10 caracteres)');
+        }
+        if (\core_text::strlen($m) > 500) {
+            throw new regla_exception('motivo_largo', 'El motivo no puede pasar de 500 caracteres');
+        }
+        return $m;
+    }
+
     /**
      * t-entregar: mínimo de palabras, una sola entrega, dentro del plazo.
      * (La pertenencia al grupo se valida aparte.)

@@ -2637,6 +2637,13 @@ $functions = array(
         'type' => 'write',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_tarea_anular' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'tarea_anular',
+        'description' => 'Aula v332: anula una tarea publicada (docente del grupo o Académico), con motivo; conserva las entregas',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_evals_listar' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'evals_listar',

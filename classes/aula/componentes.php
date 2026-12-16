@@ -29,6 +29,9 @@ class componentes {
             $as = $DB->get_record('assign', ['id' => $cm->instance], 'id, duedate, grade');
             $tareas[$cm->id] = $as;
         }
+        foreach (tarea::anuladas(array_keys($tareas)) as $cmid) {
+            unset($tareas[$cmid]); // Anulada: no cuenta aunque alguien la vuelva a mostrar en Moodle.
+        }
         $evals = [];
         foreach (contenido::cms_de_clase($clase, 'quiz') as $cm) {
             if (!$cm->visible) {
