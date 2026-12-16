@@ -249,7 +249,7 @@ class cuestionario {
             'fuente' => $banco ? ($propias ? 'mixta' : 'banco') : 'propias',
             'estado' => 'abierta', 'creadorid' => $a->userid, 'timecreated' => time(), 'timeclosed' => 0,
         ]);
-        rebuild_course_cache((int)$clase->corecourseid, true);
+        base::refrescar_cm((int)$clase->corecourseid, $cmid);
         return ['cmid' => $cmid, 'preguntas' => count($ids)];
     }
 
@@ -274,7 +274,7 @@ class cuestionario {
             $DB->insert_record('gmk_aula_eval', (object)['cmid' => $cmid, 'classid' => $classid, 'etapa' => 0,
                 'fuente' => 'moodle', 'estado' => 'cerrada', 'creadorid' => $a->userid, 'timecreated' => $ahora, 'timeclosed' => $ahora]);
         }
-        rebuild_course_cache((int)$clase->corecourseid, true);
+        base::refrescar_cm((int)$clase->corecourseid, $cmid);
         return ['ok' => true, 'intentosEnviados' => $enviados];
     }
 
@@ -320,6 +320,9 @@ class cuestionario {
         $out = [];
         foreach (contenido::cms_de_clase($clase, 'quiz', $esalumno ? $a->userid : 0) as $cm) {
             $quiz = $DB->get_record('quiz', ['id' => $cm->instance]);
+            if (!$quiz || !empty($cm->deletioninprogress)) {
+                continue; // evaluación a medio crear o borrándose: aún no se lista
+            }
             $r = self::resumen($cm, $quiz);
             if ($esalumno) {
                 $at = self::intento_de($quiz, $a->userid);

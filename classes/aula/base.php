@@ -139,4 +139,17 @@ class base {
         $u = \core_user::get_user($userid);
         return $u ? fullname($u) : '';
     }
+
+    /**
+     * Refresca en la caché del curso solo la actividad tocada (duedate, timeclose…), sin reconstruir
+     * todo el curso: las materias generales comparten cursos muy grandes y la reconstrucción completa tarda.
+     */
+    public static function refrescar_cm(int $courseid, int $cmid): void {
+        if (method_exists('course_modinfo', 'purge_course_module_cache')) {
+            \course_modinfo::purge_course_module_cache($courseid, $cmid);
+            rebuild_course_cache($courseid, true, true);
+            return;
+        }
+        rebuild_course_cache($courseid, true);
+    }
 }
