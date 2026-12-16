@@ -137,6 +137,27 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame(0, $porid[$this->al2->id]['tareas']);
     }
 
+    /** A281: el docente entra a la sala «de ahora» del grupo sin elegir la actividad. */
+    public function test_bbb_sala_de_ahora(): void {
+        $gen = $this->getDataGenerator();
+        $t = time();
+        $this->falla(fn() => contenido::bbb_actual($this->clase, $t), 'sin_sala');
+        $mk = function(int $abre, int $cierra) use ($gen) {
+            return (int)$gen->create_module('bigbluebuttonbn', ['course' => $this->course->id, 'section' => 1,
+                'openingtime' => $abre, 'closingtime' => $cierra])->cmid;
+        };
+        $vieja = $mk($t - 8 * DAYSECS, $t - 7 * DAYSECS);
+        $manana = $mk($t + DAYSECS, $t + DAYSECS + 7200);
+        $this->assertSame($manana, contenido::bbb_actual($this->clase, $t), 'sin sala abierta: la próxima');
+        $hoy = $mk($t - 600, $t + 7200);
+        $this->assertSame($hoy, contenido::bbb_actual($this->clase, $t), 'la que está abierta ahora');
+        $this->assertSame($hoy, contenido::bbb_actual($this->clase, $t + 1800));
+        $this->assertNotSame($vieja, contenido::bbb_actual($this->clase, $t));
+        // Otra sección (otro grupo) no cuenta.
+        $gen->create_module('bigbluebuttonbn', ['course' => $this->course->id, 'section' => 2, 'openingtime' => $t - 60, 'closingtime' => $t + 60]);
+        $this->assertSame($hoy, contenido::bbb_actual($this->clase, $t));
+    }
+
     /** Doc 88 G.3 n.º 15 (A.5): una tarea publicada se anula con motivo, sin borrar entregas. */
     public function test_anular_tarea_publicada(): void {
         global $DB;

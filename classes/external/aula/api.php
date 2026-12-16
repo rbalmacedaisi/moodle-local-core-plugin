@@ -481,11 +481,11 @@ class api extends external_api {
     public static function bbb_entrar_parameters(): external_function_parameters {
         return new external_function_parameters([
             'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
-            'cmid' => new external_value(PARAM_INT, 'course module'),
+            'cmid' => new external_value(PARAM_INT, 'course module (0 = la sala de ahora del grupo)', VALUE_DEFAULT, 0),
         ] + self::comunes());
     }
 
-    public static function bbb_entrar($classid, $cmid, $actorid = 0, $rol = ''): array {
+    public static function bbb_entrar($classid, $cmid = 0, $actorid = 0, $rol = ''): array {
         return self::correr('bbb_entrar', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
             return contenido::bbb($a, $p["classid"], $p["cmid"]);
         });

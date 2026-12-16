@@ -263,6 +263,9 @@ class contenido {
         if (!$esalumno && !base::es_docente($clase, $a->userid)) {
             throw new regla_exception('no_es_tuyo', 'Ese grupo no es tuyo');
         }
+        if ($cmid <= 0) {
+            $cmid = self::bbb_actual($clase); // A281: «Entrar a la clase en vivo» del docente (sin elegir actividad)
+        }
         $cm = base::cm_de_clase($cmid, 'bigbluebuttonbn', $clase);
         if ($esalumno && !get_fast_modinfo((int)$clase->corecourseid, $a->userid)->get_cm($cmid)->uservisible) {
             throw new regla_exception('no_disponible', 'Esta sala todavía no está disponible');
@@ -275,10 +278,40 @@ class contenido {
         }
         $i = json_decode($r['BBBInfo'], true) ?: [];
         return [
+            'cmid' => (int)$cm->id, 'nombre' => $cm->get_formatted_name(),
             'abierta' => !empty($i['opened']), 'cerrada' => !empty($i['closed']), 'enCurso' => !empty($i['running']),
             'mensaje' => (string)($i['message'] ?? ''), 'abre' => (int)($i['openingtime'] ?? 0),
             'entrar' => $i['joinUrl'] ?? null, 'grabacion' => $i['recordingUrl'] ?? null,
             'duracion' => (int)($i['sessionDuration'] ?? 0), 'asistenciaMarcada' => !empty($i['attendanceAlreadyMarked']),
         ];
+    }
+
+    /**
+     * Sala de BigBlueButton «de ahora» del grupo (A281): la que ya abrió (o abre en la próxima hora) y no ha cerrado,
+     * la más reciente; si no hay, la próxima que abrirá. Sin salas: regla sin_sala.
+     */
+    public static function bbb_actual(\stdClass $clase, int $ahora = 0): int {
+        global $DB;
+        $ahora = $ahora ?: time();
+        $actual = null; $proxima = null;
+        foreach (self::cms_de_clase($clase, 'bigbluebuttonbn') as $cm) {
+            $b = $DB->get_record('bigbluebuttonbn', ['id' => $cm->instance], 'id, openingtime, closingtime');
+            if (!$b) {
+                continue;
+            }
+            $abre = (int)$b->openingtime; $cierra = (int)$b->closingtime;
+            if ($abre <= $ahora + HOURSECS && ($cierra === 0 || $cierra >= $ahora)) {
+                if (!$actual || $abre > $actual[1]) {
+                    $actual = [(int)$cm->id, $abre];
+                }
+            } else if ($abre > $ahora && (!$proxima || $abre < $proxima[1])) {
+                $proxima = [(int)$cm->id, $abre];
+            }
+        }
+        $r = $actual ?: $proxima;
+        if (!$r) {
+            throw new regla_exception('sin_sala', 'Este grupo no tiene sala de clase en vivo en Moodle');
+        }
+        return $r[0];
     }
 }
