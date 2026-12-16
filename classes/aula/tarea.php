@@ -46,7 +46,7 @@ class tarea {
             'minpalabras' => $minpalabras > 0 ? $minpalabras : reglas::tarea_min_palabras(),
             'creadorid' => $a->userid, 'timecreated' => time(),
         ]);
-        rebuild_course_cache((int)$clase->corecourseid, true);
+        base::refrescar_cm((int)$clase->corecourseid, $cmid);
         return ['cmid' => $cmid];
     }
 
@@ -116,6 +116,7 @@ class tarea {
 
     /** Tareas del grupo. Docente/supervisión: con conteos; alumno: con su entrega. */
     public static function listar(actor $a, int $classid): array {
+        global $DB;
         $clase = base::clase($classid);
         $esalumno = base::es_alumno($clase, $a->userid);
         if (!$esalumno) {
@@ -124,6 +125,9 @@ class tarea {
         $alumnos = $esalumno ? [] : base::alumnos($clase);
         $out = [];
         foreach (contenido::cms_de_clase($clase, 'assign', $esalumno ? $a->userid : 0) as $cm) {
+            if (!empty($cm->deletioninprogress) || !$DB->record_exists('assign', ['id' => $cm->instance])) {
+                continue; // tarea a medio crear o borrándose
+            }
             $as = self::cargar_assign($cm);
             $r = self::resumen($cm, $as);
             if ($esalumno) {
