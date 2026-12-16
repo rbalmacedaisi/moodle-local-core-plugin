@@ -5397,5 +5397,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210222, 'local', 'grupomakro_core');
     }
 
+    // 20261210223 · A295 (S335): relaciones en lote. Sin tablas.
+    if ($oldversion < 20261210223) {
+        upgrade_plugin_savepoint(true, 20261210223, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

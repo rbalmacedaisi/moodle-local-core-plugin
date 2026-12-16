@@ -225,15 +225,34 @@ class academico_plan {
         return count($filas);
     }
 
-    /** Relación con los cursos del mismo periodo (lo que hace el observador con relate_course_with_current_period_courses). */
+    /**
+     * Relación con los cursos del mismo periodo (local_learningplan_rel_cours, en los dos sentidos), en lote.
+     * S335: relate_course_with_current_period_courses → add_course_relations de local_sc_learningplans, además de las
+     * relaciones, vuelve a matricular a TODOS los usuarios del plan (enrol_user_in_learningplan_courses: matrícula en
+     * cursos y currentperiodid/waitingperiod de local_learning_users): 99 s con 1081 alumnos, 2162 avisos de PHP y,
+     * sobre todo, cambios de matrícula que la v332 no pidió (también a retirados, contra 5.13c). Aquí solo las relaciones.
+     */
     private static function relaciones(int $lpcid) {
-        global $CFG;
-        $f = $CFG->dirroot . '/local/sc_learningplans/libs/courselib.php';
-        if (!file_exists($f)) { return; }
-        require_once($f);
-        if (function_exists('relate_course_with_current_period_courses')) {
-            relate_course_with_current_period_courses($lpcid);
+        global $DB, $USER;
+        $periodid = $DB->get_field('local_learning_courses', 'periodid', ['id' => $lpcid]);
+        if (!$periodid) { return 0; }
+        $otros = $DB->get_fieldset_select('local_learning_courses', 'id', 'periodid = ? AND id <> ?', [$periodid, $lpcid]);
+        if (!$otros) { return 0; }
+        $ya = [];
+        foreach ($DB->get_records_select('local_learningplan_rel_cours', 'origin_record_id = ? OR destination_record_id = ?', [$lpcid, $lpcid],
+                '', 'id, origin_record_id, destination_record_id') as $r) {
+            $ya[$r->origin_record_id . '>' . $r->destination_record_id] = true;
         }
+        $now = time(); $filas = [];
+        foreach ($otros as $o) {
+            foreach ([[$lpcid, $o], [$o, $lpcid]] as [$de, $a]) {
+                if (isset($ya["$de>$a"])) { continue; }
+                $filas[] = (object)['origin_record_id' => $de, 'destination_record_id' => $a, 'usermodified' => $USER->id,
+                    'timecreated' => $now, 'timemodified' => $now];
+            }
+        }
+        if ($filas) { $DB->insert_records('local_learningplan_rel_cours', $filas); }
+        return count($filas);
     }
 
     public static function quitar(int $id, int $actor, string $quien = ''): array {

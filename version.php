@@ -283,3 +283,4 @@ $plugin->version   = 20261210210;         // H7 aula: foros del grupo desde la v
 $plugin->version   = 20261210220;         // A295: TI agrega o quita materias del plan desde la v332 (WS local_grupomakro_academico_plan_agregar y plan_quitar; sin tablas).
 $plugin->version   = 20261210221;         // A295 (S318): plan_agregar crea el avance en lote para el curso nuevo (sin recorrer todo el plan) y los rechazos llevan su motivo.
 $plugin->version   = 20261210222;         // A295 (S327a): plan_agregar deja la materia al instante y encola la tarea ad hoc academico_plan_completar (curso, plan, avance de los alumnos).
+$plugin->version   = 20261210223;         // A295 (S335): las relaciones del curso nuevo se insertan en lote, sin re-matricular a todo el plan (add_course_relations).
