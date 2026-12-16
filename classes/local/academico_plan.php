@@ -128,6 +128,8 @@ class academico_plan {
     public static function completar(int $materiaid, int $actor): array {
         global $DB, $CFG, $USER;
         require_once($CFG->dirroot . '/course/lib.php');
+        // Medición por paso (pedido de H0, S327a): sale en el registro de la tarea (mtrace) y en el resultado.
+        $t0 = microtime(true); $tiempos = []; $marca = function ($paso) use (&$t0, &$tiempos) { $t = microtime(true); $tiempos[$paso] = round($t - $t0, 2); $t0 = $t; };
         $m = $DB->get_record('gmk_academico_materia', ['id' => $materiaid]);
         if (!$m || (int)$m->activo !== 1) {
             return ['omitida' => true];
@@ -147,6 +149,7 @@ class academico_plan {
                 'category' => self::categoria($planid), 'visible' => 1]);
             $creado = true;
         }
+        $marca($creado ? 'crear_curso' : 'buscar_curso');
         $tx = $DB->start_delegated_transaction();
         $lpc = $DB->get_record('local_learning_courses', ['learningplanid' => $planid, 'courseid' => $curso->id]);
         if (!$lpc) {
@@ -161,15 +164,20 @@ class academico_plan {
             $plan->usermodified = $USER->id;
             $DB->update_record('local_learning_plans', $plan);
         }
+        $marca('plan');
         $nuevos = self::avance($planid, $lpc, $curso, $periodo); // solo los que falten
+        $marca('avance');
         self::relaciones((int)$lpc->id);
+        $marca('relaciones');
         $datos = json_decode((string)$m->datos, true) ?: [];
         $alumnos = $DB->count_records('gmk_course_progre', ['learningplanid' => $planid, 'courseid' => $curso->id]);
         $datos['moodle'] = 'listo';
         $datos['moodleListo'] = ['fecha' => date('Y-m-d H:i'), 'alumnos' => $alumnos, 'cursoCreado' => $creado];
         academico_store::guardar('gmk_academico_materia', ['id' => (int)$m->id, 'courseid' => (int)$curso->id, 'datos' => $datos], $actor);
         $tx->allow_commit();
-        return ['courseid' => (int)$curso->id, 'learningcourseid' => (int)$lpc->id, 'nuevos' => $nuevos, 'alumnos' => $alumnos, 'cursocreado' => $creado];
+        $marca('guardar');
+        return ['courseid' => (int)$curso->id, 'learningcourseid' => (int)$lpc->id, 'nuevos' => $nuevos, 'alumnos' => $alumnos,
+            'cursocreado' => $creado, 'segundos' => $tiempos];
     }
 
     /** Igual que progress_manager::create_learningplan_user_progress, para un solo curso y en lote. */
