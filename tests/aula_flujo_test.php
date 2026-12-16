@@ -175,6 +175,66 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame('Coordinación Académica', $fila['anulacion']['por']);
     }
 
+    /** Capacitación (16-dic): el docente escribe preguntas propias de todos los tipos; el alumno las responde y se califican solas. */
+    public function test_preguntas_propias_de_todos_los_tipos(): void {
+        $cid = (int)$this->clase->id;
+        $doc = $this->a($this->doc);
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'vf', 'q' => 'x']]]), 'pregunta');
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'corta', 'q' => 'x', 'respuestas' => ['  ']]]]), 'pregunta');
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'numerica', 'q' => 'x', 'answer' => 'diez']]]), 'pregunta');
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'numerica', 'q' => 'x', 'answer' => 3, 'tolerancia' => -1]]]), 'pregunta');
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'emparejar', 'q' => 'x', 'pares' => [['a', '1'], ['b', '2']]]]]), 'pregunta');
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'emparejar', 'q' => 'x', 'pares' => [['a', '1'], ['b', ''], ['c', '3']]]]]), 'pregunta');
+        $this->falla(fn() => cuestionario::crear($doc, $cid, ['preguntas' => [['tipo' => 'dibujo', 'q' => 'x']]]), 'pregunta');
+        $r = cuestionario::crear($doc, $cid, ['etapa' => 50, 'titulo' => 'Tipos', 'preguntas' => [
+            ['tipo' => 'vf', 'q' => 'El agua hierve a 100 °C a nivel del mar', 'answer' => 'verdadero'],
+            ['tipo' => 'corta', 'q' => 'Gas que respiramos', 'respuestas' => ['oxígeno', 'oxigeno']],
+            ['tipo' => 'numerica', 'q' => 'Atmósferas a 10 m', 'answer' => '2', 'tolerancia' => '0,1'],
+            ['tipo' => 'emparejar', 'q' => 'Empareja', 'pares' => [['Panamá', 'Panamá'], ['Costa Rica', 'San José'], ['Colombia', 'Bogotá']]],
+            ['tipo' => 'abierta', 'q' => 'Explica la ley de Boyle'],
+        ]]);
+        $this->assertSame(5, $r['preguntas']);
+        $it = cuestionario::iniciar($this->a($this->al1), $cid, $r['cmid']);
+        $tipos = array_column($it['preguntas'], 'tipo');
+        sort($tipos);
+        $this->assertSame(['essay', 'match', 'numerical', 'shortanswer', 'truefalse'], $tipos);
+        $resp = [];
+        foreach ($it['preguntas'] as $p) {
+            switch ($p['tipo']) {
+                case 'truefalse': $resp[$p['slot']] = 1; break;
+                case 'shortanswer': $resp[$p['slot']] = 'Oxígeno'; break;
+                case 'numerical': $resp[$p['slot']] = '2.05'; break;
+                case 'essay': $resp[$p['slot']] = 'Presión por volumen constante'; break;
+                case 'match':
+                    $porTexto = [];
+                    foreach ($p['opciones'] as $o) {
+                        $porTexto[$o['texto']] = $o['valor'];
+                    }
+                    $quiere = ['Panamá' => 'Panamá', 'Costa Rica' => 'San José', 'Colombia' => 'Bogotá'];
+                    $m = [];
+                    foreach ($p['enunciados'] as $e) {
+                        $m[$e['valor']] = $porTexto[$quiere[strip_tags($e['texto'])]];
+                    }
+                    $resp[$p['slot']] = $m;
+                    break;
+            }
+        }
+        $g = cuestionario::guardar($this->a($this->al1), $it['intentoId'], $resp, true);
+        $this->assertSame('finished', $g['estado']);
+        // La abierta espera al docente: sin nota todavía; las 4 automáticas quedan correctas.
+        $this->assertNull($g['nota']);
+        $quba = \question_engine::load_questions_usage_by_activity(
+            $GLOBALS['DB']->get_field('quiz_attempts', 'uniqueid', ['id' => $it['intentoId']]));
+        $bien = 0;
+        foreach ($quba->get_slots() as $slot) {
+            if ($quba->get_question($slot)->get_type_name() !== 'essay') {
+                $this->assertEquals(1, $quba->get_question_mark($slot), $quba->get_question($slot)->get_type_name());
+                $bien++;
+            }
+        }
+        $this->assertSame(4, $bien);
+    }
+
     public function test_evaluacion_con_preguntas_propias(): void {
         $cid = (int)$this->clase->id;
         $this->falla(fn() => cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 30, 'preguntas' => [['q' => 'x', 'options' => ['a', 'b'], 'answer' => 0]]]), 'etapa');

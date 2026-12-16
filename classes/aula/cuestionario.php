@@ -87,28 +87,108 @@ class cuestionario {
      * $p = ['q' => texto, 'options' => [..] | null, 'answer' => índice correcto, 'nombre' => opcional]
      * Con opciones → selección múltiple de única respuesta; sin opciones → pregunta abierta (ensayo).
      */
-    /** Valida una pregunta propia; devuelve [texto, opciones]. */
+    /**
+     * Valida una pregunta propia del docente y la normaliza. Tipos (campo «tipo»; si falta: con opciones = opcion, sin opciones = abierta):
+     *  opcion    options [≥2] + answer (índice de la correcta)          → multichoice de una respuesta
+     *  vf        answer true|false (o 1|0, «verdadero»|«falso»)          → truefalse
+     *  corta     respuestas [≥1 textos aceptados] (sin distinguir mayúsculas) → shortanswer
+     *  numerica  answer número + tolerancia (≥0, opcional)                → numerical
+     *  emparejar pares [[izquierda, derecha], ...] (≥3)                    → match
+     *  abierta   solo el texto; la califica el docente                     → essay
+     * Devuelve ['tipo','texto', y los datos del tipo].
+     */
     public static function validar_pregunta(array $p): array {
         $texto = trim((string)($p['q'] ?? ''));
         if ($texto === '') {
             throw new regla_exception('pregunta', 'Pregunta sin texto');
         }
-        $opciones = array_values(array_filter(array_map('strval', (array)($p['options'] ?? [])), function($o) {
-            return trim($o) !== '';
-        }));
-        if (count($opciones) >= 2) {
-            $correcta = $p['answer'] ?? null;
-            if (!is_numeric($correcta) || (int)$correcta < 0 || (int)$correcta >= count($opciones)) {
-                throw new regla_exception('pregunta', 'Marca la respuesta correcta de: ' . \core_text::substr($texto, 0, 60));
-            }
+        $corto = \core_text::substr($texto, 0, 60);
+        $limpia = function($l) {
+            return array_values(array_filter(array_map(function($x) {
+                return trim((string)$x);
+            }, (array)$l), function($x) {
+                return $x !== '';
+            }));
+        };
+        $opciones = $limpia($p['options'] ?? []);
+        $tipo = (string)($p['tipo'] ?? '');
+        if ($tipo === '') {
+            $tipo = count($opciones) >= 2 ? 'opcion' : 'abierta';
         }
-        return [$texto, $opciones];
+        $r = ['tipo' => $tipo, 'texto' => $texto];
+        switch ($tipo) {
+            case 'opcion':
+                if (count($opciones) < 2) {
+                    throw new regla_exception('pregunta', 'Escribe al menos 2 opciones en: ' . $corto);
+                }
+                $c = $p['answer'] ?? null;
+                if (!is_numeric($c) || (int)$c < 0 || (int)$c >= count($opciones)) {
+                    throw new regla_exception('pregunta', 'Marca la respuesta correcta de: ' . $corto);
+                }
+                return $r + ['opciones' => $opciones, 'correcta' => (int)$c];
+            case 'vf':
+                $c = $p['answer'] ?? null;
+                if (is_string($c)) {
+                    $c = \core_text::strtolower(trim($c));
+                    $c = in_array($c, ['1', 'true', 'verdadero', 'v'], true) ? true : (in_array($c, ['0', 'false', 'falso', 'f'], true) ? false : null);
+                } else if (is_int($c) || is_float($c)) {
+                    $c = in_array((int)$c, [0, 1], true) ? (bool)$c : null;
+                } else if (!is_bool($c)) {
+                    $c = null;
+                }
+                if ($c === null) {
+                    throw new regla_exception('pregunta', 'Marca si es verdadero o falso: ' . $corto);
+                }
+                return $r + ['correcta' => $c];
+            case 'corta':
+                $resp = $limpia($p['respuestas'] ?? []);
+                if (!$resp) {
+                    throw new regla_exception('pregunta', 'Escribe al menos una respuesta aceptada en: ' . $corto);
+                }
+                return $r + ['respuestas' => array_slice(array_values(array_unique($resp)), 0, 10)];
+            case 'numerica':
+                $n = $p['answer'] ?? null;
+                $n = is_string($n) ? str_replace(',', '.', trim($n)) : $n;
+                if (!is_numeric($n)) {
+                    throw new regla_exception('pregunta', 'Escribe la respuesta numérica de: ' . $corto);
+                }
+                $t = $p['tolerancia'] ?? 0;
+                $t = is_string($t) ? str_replace(',', '.', trim($t)) : $t;
+                if ($t === '' || $t === null) {
+                    $t = 0;
+                }
+                if (!is_numeric($t) || (float)$t < 0) {
+                    throw new regla_exception('pregunta', 'La tolerancia debe ser un número de 0 en adelante en: ' . $corto);
+                }
+                return $r + ['numero' => (float)$n, 'tolerancia' => (float)$t];
+            case 'emparejar':
+                $pares = [];
+                foreach ((array)($p['pares'] ?? []) as $par) {
+                    $par = array_values((array)$par);
+                    $izq = trim((string)($par[0] ?? ''));
+                    $der = trim((string)($par[1] ?? ''));
+                    if ($izq === '' && $der === '') {
+                        continue;
+                    }
+                    if ($izq === '' || $der === '') {
+                        throw new regla_exception('pregunta', 'Cada par necesita los dos lados en: ' . $corto);
+                    }
+                    $pares[] = [$izq, $der];
+                }
+                if (count($pares) < 3) {
+                    throw new regla_exception('pregunta', 'Escribe al menos 3 pares para emparejar en: ' . $corto);
+                }
+                return $r + ['pares' => array_slice($pares, 0, 12)];
+            case 'abierta':
+                return $r;
+        }
+        throw new regla_exception('pregunta', 'Tipo de pregunta no válido: ' . $tipo);
     }
 
     public static function crear_pregunta(\stdClass $cat, array $p, int $autorid): int {
-        global $CFG;
         self::req();
-        [$texto, $opciones] = self::validar_pregunta($p);
+        $v = self::validar_pregunta($p);
+        $texto = $v['texto'];
         $q = new \stdClass();
         $q->category = $cat->id;
         $q->contextid = $cat->contextid;
@@ -124,39 +204,82 @@ class cuestionario {
         $q->modifiedby = $autorid;
         $q->timecreated = $q->timemodified = time();
         $q->status = 'ready';
-        if (count($opciones) >= 2) {
-            $correcta = (int)($p['answer'] ?? -1);
-            if ($correcta < 0 || $correcta >= count($opciones)) {
-                throw new regla_exception('pregunta', 'Marca la respuesta correcta de: ' . \core_text::substr($texto, 0, 60));
-            }
-            $q->qtype = 'multichoice';
-            $q->single = 1;
-            $q->shuffleanswers = 1;
-            $q->answernumbering = 'abc';
-            $q->showstandardinstruction = 0;
-            $q->answer = $q->fraction = $q->feedback = [];
-            foreach ($opciones as $i => $o) {
-                $q->answer[] = ['text' => s($o), 'format' => FORMAT_HTML];
-                $q->fraction[] = $i === $correcta ? 1.0 : 0.0;
-                $q->feedback[] = ['text' => '', 'format' => FORMAT_HTML];
-            }
+        $vacio = ['text' => '', 'format' => FORMAT_HTML];
+        $combinada = function() use ($q, $vacio) {
             foreach (['correctfeedback', 'partiallycorrectfeedback', 'incorrectfeedback'] as $k) {
-                $q->$k = ['text' => '', 'format' => FORMAT_HTML];
+                $q->$k = $vacio;
             }
             $q->shownumcorrect = 0;
-        } else {
-            $q->qtype = 'essay';
-            $q->responseformat = 'editor';
-            $q->responserequired = 1;
-            $q->responsefieldlines = 10;
-            $q->minwordlimit = null;
-            $q->maxwordlimit = null;
-            $q->attachments = 0;
-            $q->attachmentsrequired = 0;
-            $q->maxbytes = 0;
-            $q->filetypeslist = '';
-            $q->graderinfo = ['text' => '', 'format' => FORMAT_HTML];
-            $q->responsetemplate = ['text' => '', 'format' => FORMAT_HTML];
+        };
+        switch ($v['tipo']) {
+            case 'opcion':
+                $q->qtype = 'multichoice';
+                $q->single = 1;
+                $q->shuffleanswers = 1;
+                $q->answernumbering = 'abc';
+                $q->showstandardinstruction = 0;
+                $q->answer = $q->fraction = $q->feedback = [];
+                foreach ($v['opciones'] as $i => $o) {
+                    $q->answer[] = ['text' => s($o), 'format' => FORMAT_HTML];
+                    $q->fraction[] = $i === $v['correcta'] ? 1.0 : 0.0;
+                    $q->feedback[] = $vacio;
+                }
+                $combinada();
+                break;
+            case 'vf':
+                $q->qtype = 'truefalse';
+                $q->correctanswer = $v['correcta'] ? 1 : 0;
+                $q->feedbacktrue = $vacio;
+                $q->feedbackfalse = $vacio;
+                $q->showstandardinstruction = 0;
+                break;
+            case 'corta':
+                $q->qtype = 'shortanswer';
+                $q->usecase = 0;
+                $q->answer = $q->fraction = $q->feedback = [];
+                foreach ($v['respuestas'] as $t) {
+                    $q->answer[] = $t;
+                    $q->fraction[] = 1.0;
+                    $q->feedback[] = $vacio;
+                }
+                break;
+            case 'numerica':
+                $q->qtype = 'numerical';
+                $q->answer = [(string)$v['numero']];
+                $q->fraction = [1.0];
+                $q->tolerance = [$v['tolerancia']];
+                $q->feedback = [$vacio];
+                $q->unitrole = 3; // sin unidades
+                $q->unitpenalty = 0;
+                $q->unitgradingtypes = 1;
+                $q->unitsleft = 0;
+                $q->instructions = $vacio;
+                $q->multiplier = [];
+                $q->unit = [];
+                break;
+            case 'emparejar':
+                $q->qtype = 'match';
+                $q->shuffleanswers = 1;
+                $q->subquestions = $q->subanswers = [];
+                foreach ($v['pares'] as [$izq, $der]) {
+                    $q->subquestions[] = ['text' => s($izq), 'format' => FORMAT_HTML];
+                    $q->subanswers[] = $der;
+                }
+                $combinada();
+                break;
+            default:
+                $q->qtype = 'essay';
+                $q->responseformat = 'editor';
+                $q->responserequired = 1;
+                $q->responsefieldlines = 10;
+                $q->minwordlimit = null;
+                $q->maxwordlimit = null;
+                $q->attachments = 0;
+                $q->attachmentsrequired = 0;
+                $q->maxbytes = 0;
+                $q->filetypeslist = '';
+                $q->graderinfo = $vacio;
+                $q->responsetemplate = $vacio;
         }
         $saved = \question_bank::get_qtype($q->qtype)->save_question($q, clone $q);
         return (int)$saved->id;
