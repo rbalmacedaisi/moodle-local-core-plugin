@@ -5392,5 +5392,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210221, 'local', 'grupomakro_core');
     }
 
+    // 20261210222 · A295 (S327a): tarea ad hoc academico_plan_completar. Sin tablas.
+    if ($oldversion < 20261210222) {
+        upgrade_plugin_savepoint(true, 20261210222, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

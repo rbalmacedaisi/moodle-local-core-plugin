@@ -7,7 +7,8 @@
 // Agregar: reusa el curso si ya existe (shortname «PROG CODE» o el curso que la materia tenía), si no lo crea en la
 // categoría de los cursos del plan; lo pone en el cuatrimestre k del plan y crea en lote el avance de los alumnos del plan
 // para ese curso (lo mismo que create_learningplan_user_progress: Disponible en el 1.er cuatrimestre, No disponible en los
-// demás) y la relación con los cursos del periodo, todo en la misma transacción. No se llama a save_learning_course de local_sc_learningplans porque además matricula a
+// demás) y la relación con los cursos del periodo. Desde S327a eso lo hace la tarea ad hoc academico_plan_completar
+// (la materia queda en el catálogo al instante). No se llama a save_learning_course de local_sc_learningplans porque además matricula a
 // todos los alumnos del plan en sus cursos (también a retirados y suspendidos, contra 5.13c) y manda un correo masivo:
 // en el ISI la matrícula en el curso la hace el grupo (gmk_class), no el plan.
 //
@@ -83,28 +84,74 @@ class academico_plan {
         if ($previa && (int)$previa->activo === 1) {
             self::error("Ya hay una materia con el código $code en $prog");
         }
-        $periodo = self::periodo($planid, $k);
-        \core_php_time_limit::raise(300);
+        self::periodo($planid, $k); // valida ya el cuatrimestre (rechazo con motivo)
 
-        $tx = $DB->start_delegated_transaction();
-        // Curso: el que la materia ya tenía, uno con el shortname «PROG CODE», o uno nuevo.
+        // S327a: con 1081 alumnos en TCP, crear el curso y el avance en la misma llamada pasaba los 120 s de PHP-FPM y la
+        // transacción se deshacía (por eso el «repetido» no avisó). Ahora la materia queda en el catálogo AL INSTANTE
+        // (el código repetido ya se ve) y el curso, el plan de aprendizaje y el avance de los alumnos los completa una
+        // tarea ad hoc de Moodle (academico_plan_completar), idempotente, que se puede repetir sin duplicar nada.
         $curso = null;
         if ($previa && (int)$previa->courseid > 0) {
-            $curso = $DB->get_record('course', ['id' => $previa->courseid]);
+            $curso = $DB->get_record('course', ['id' => $previa->courseid], 'id');
         }
-        $sn = \core_text::strtoupper(preg_replace('/\s+/', ' ', "$prog $code"));
+        if (!$curso) {
+            $curso = $DB->get_record('course', ['shortname' => self::shortname($prog, $code)], 'id');
+        }
+        $datos = $d['datos'] ?? [];
+        if (!is_array($datos)) {
+            $datos = json_decode((string)$datos, true) ?: [];
+        }
+        $datos['moodle'] = 'pendiente';
+        $fila = ['prog' => $prog, 'code' => $code, 'nombre' => $nombre, 'learningplanid' => $planid, 'courseid' => $curso ? (int)$curso->id : 0,
+            'k' => $k, 'bim' => 0, 'tipo' => (string)($d['tipo'] ?? 'tecnica'), 'origen' => (string)($d['origen'] ?? 'meduca'),
+            'hof' => null, 'pre' => '[]', 'datos' => $datos, 'activo' => 1];
+        if ($previa) {
+            $fila['id'] = (int)$previa->id;
+        }
+        $id = academico_store::guardar('gmk_academico_materia', $fila, $actor);
+        $t = new \local_grupomakro_core\task\academico_plan_completar();
+        $t->set_custom_data(['materiaid' => (int)$id, 'actor' => $actor]);
+        $t->set_userid($actor ?: $USER->id);
+        \core\task\manager::queue_adhoc_task($t, true);
+        return ['id' => (int)$id, 'courseid' => $curso ? (int)$curso->id : 0, 'cursocreado' => false, 'learningcourseid' => 0,
+            'alumnos' => 0, 'reactivada' => (bool)$previa, 'pendiente' => true];
+    }
+
+    public static function shortname(string $prog, string $code): string {
+        return \core_text::strtoupper(preg_replace('/\s+/', ' ', "$prog $code"));
+    }
+
+    /**
+     * Tarea ad hoc: curso (reusa o crea), fila del plan de aprendizaje, avance de los alumnos del plan y relación con los
+     * cursos del periodo. Idempotente. Si la materia se quitó antes de que corra, no hace nada.
+     */
+    public static function completar(int $materiaid, int $actor): array {
+        global $DB, $CFG, $USER;
+        require_once($CFG->dirroot . '/course/lib.php');
+        // Medición por paso (pedido de H0, S327a): sale en el registro de la tarea (mtrace) y en el resultado.
+        $t0 = microtime(true); $tiempos = []; $marca = function ($paso) use (&$t0, &$tiempos) { $t = microtime(true); $tiempos[$paso] = round($t - $t0, 2); $t0 = $t; };
+        $m = $DB->get_record('gmk_academico_materia', ['id' => $materiaid]);
+        if (!$m || (int)$m->activo !== 1) {
+            return ['omitida' => true];
+        }
+        $planid = (int)$m->learningplanid;
+        $plan = $DB->get_record('local_learning_plans', ['id' => $planid], '*', MUST_EXIST);
+        $periodo = self::periodo($planid, (int)$m->k);
+        // Curso fuera de la transacción: si algo falla después, el reintento lo encuentra y no crea otro.
+        $curso = (int)$m->courseid > 0 ? $DB->get_record('course', ['id' => $m->courseid]) : null;
+        $sn = self::shortname($m->prog, $m->code);
         if (!$curso) {
             $curso = $DB->get_record('course', ['shortname' => $sn]);
         }
         $creado = false;
         if (!$curso) {
-            $curso = create_course((object)['fullname' => \core_text::strtoupper($nombre), 'shortname' => $sn,
+            $curso = create_course((object)['fullname' => \core_text::strtoupper($m->nombre), 'shortname' => $sn,
                 'category' => self::categoria($planid), 'visible' => 1]);
             $creado = true;
         }
-        // Plan de aprendizaje.
+        $marca($creado ? 'crear_curso' : 'buscar_curso');
+        $tx = $DB->start_delegated_transaction();
         $lpc = $DB->get_record('local_learning_courses', ['learningplanid' => $planid, 'courseid' => $curso->id]);
-        $nuevoEnPlan = false;
         if (!$lpc) {
             $pos = $DB->count_records('local_learning_courses', ['learningplanid' => $planid, 'isrequired' => 1, 'periodid' => $periodo->id]) + 1;
             $now = time();
@@ -116,32 +163,21 @@ class academico_plan {
             $plan->timemodified = $now;
             $plan->usermodified = $USER->id;
             $DB->update_record('local_learning_plans', $plan);
-            $nuevoEnPlan = true;
         }
-        // Catálogo v332.
-        $datos = $d['datos'] ?? [];
-        if (!is_array($datos)) {
-            $datos = json_decode((string)$datos, true) ?: [];
-        }
-        $fila = ['prog' => $prog, 'code' => $code, 'nombre' => $nombre, 'learningplanid' => $planid, 'courseid' => (int)$curso->id,
-            'k' => $k, 'bim' => 0, 'tipo' => (string)($d['tipo'] ?? 'tecnica'), 'origen' => (string)($d['origen'] ?? 'meduca'),
-            'hof' => null, 'pre' => '[]', 'datos' => $datos, 'activo' => 1];
-        if ($previa) {
-            $fila['id'] = (int)$previa->id;
-        }
-        $id = academico_store::guardar('gmk_academico_materia', $fila, $actor);
-        // Avance de los alumnos del plan para ESTE curso, dentro de la misma transacción. No se dispara
-        // learningplancourse_added: su observador recorre todos los cursos de todos los alumnos del plan (S318: 121 s y
-        // PHP-FPM lo cortó). Se crea lo mismo que create_learningplan_user_progress, solo para el curso nuevo.
-        if ($nuevoEnPlan) {
-            self::avance($planid, $lpc, $curso, $periodo);
-            self::relaciones((int)$lpc->id);
-        }
-        $tx->allow_commit();
-
+        $marca('plan');
+        $nuevos = self::avance($planid, $lpc, $curso, $periodo); // solo los que falten
+        $marca('avance');
+        self::relaciones((int)$lpc->id);
+        $marca('relaciones');
+        $datos = json_decode((string)$m->datos, true) ?: [];
         $alumnos = $DB->count_records('gmk_course_progre', ['learningplanid' => $planid, 'courseid' => $curso->id]);
-        return ['id' => (int)$id, 'courseid' => (int)$curso->id, 'cursocreado' => $creado, 'learningcourseid' => (int)$lpc->id,
-            'alumnos' => $alumnos, 'reactivada' => (bool)$previa];
+        $datos['moodle'] = 'listo';
+        $datos['moodleListo'] = ['fecha' => date('Y-m-d H:i'), 'alumnos' => $alumnos, 'cursoCreado' => $creado];
+        academico_store::guardar('gmk_academico_materia', ['id' => (int)$m->id, 'courseid' => (int)$curso->id, 'datos' => $datos], $actor);
+        $tx->allow_commit();
+        $marca('guardar');
+        return ['courseid' => (int)$curso->id, 'learningcourseid' => (int)$lpc->id, 'nuevos' => $nuevos, 'alumnos' => $alumnos,
+            'cursocreado' => $creado, 'segundos' => $tiempos];
     }
 
     /** Igual que progress_manager::create_learningplan_user_progress, para un solo curso y en lote. */
