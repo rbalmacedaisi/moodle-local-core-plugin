@@ -281,3 +281,4 @@ $plugin->version   = 20261210190;         // H8 (A209): WS local_grupomakro_port
 $plugin->version   = 20261210200;         // H7 aula (A.5): anular una tarea publicada con motivo, sin borrar entregas (gmk_aula_tarea.anulada*, WS local_grupomakro_aula_tarea_anular).
 $plugin->version   = 20261210210;         // H7 aula: foros del grupo desde la v332 (WS local_grupomakro_aula_foros_listar, foro_crear, foro_detalle, foro_publicar; sin tablas).
 $plugin->version   = 20261210220;         // A295: TI agrega o quita materias del plan desde la v332 (WS local_grupomakro_academico_plan_agregar y plan_quitar; sin tablas).
+$plugin->version   = 20261210221;         // A295 (S318): plan_agregar crea el avance en lote para el curso nuevo (sin recorrer todo el plan) y los rechazos llevan su motivo.

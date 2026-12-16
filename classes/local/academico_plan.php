@@ -5,9 +5,9 @@
 //   planificación de horarios y la demanda)  ·  gmk_course_progre (avance de cada alumno del plan).
 //
 // Agregar: reusa el curso si ya existe (shortname «PROG CODE» o el curso que la materia tenía), si no lo crea en la
-// categoría de los cursos del plan; lo pone en el cuatrimestre k del plan y dispara learningplancourse_added, con lo que
-// el observador de este plugin crea el avance de los alumnos del plan (Disponible en el 1.er cuatrimestre, No
-// disponible en los demás). No se llama a save_learning_course de local_sc_learningplans porque además matricula a
+// categoría de los cursos del plan; lo pone en el cuatrimestre k del plan y crea en lote el avance de los alumnos del plan
+// para ese curso (lo mismo que create_learningplan_user_progress: Disponible en el 1.er cuatrimestre, No disponible en los
+// demás) y la relación con los cursos del periodo, todo en la misma transacción. No se llama a save_learning_course de local_sc_learningplans porque además matricula a
 // todos los alumnos del plan en sus cursos (también a retirados y suspendidos, contra 5.13c) y manda un correo masivo:
 // en el ISI la matrícula en el curso la hace el grupo (gmk_class), no el plan.
 //
@@ -25,7 +25,9 @@ class academico_plan {
     const EN_CURSO = [2, 6, 7];      // Cursando, Pendiente de reválida, Revalidando
 
     private static function error(string $msg) {
-        throw new \moodle_exception('error', 'local_grupomakro_core', '', null, $msg);
+        // generalexceptionmessage («Error: {$a}») lleva el motivo en el mensaje del WS (con 'error' del plugin salía
+        // «local_grupomakro_core/error», sin motivo).
+        throw new \moodle_exception('generalexceptionmessage', 'error', '', $msg);
     }
 
     /** Periodo del plan para el cuatrimestre k (por el número del nombre: «Cuatrimestre 2», «C2», «II» no). */
@@ -82,6 +84,7 @@ class academico_plan {
             self::error("Ya hay una materia con el código $code en $prog");
         }
         $periodo = self::periodo($planid, $k);
+        \core_php_time_limit::raise(300);
 
         $tx = $DB->start_delegated_transaction();
         // Curso: el que la materia ya tenía, uno con el shortname «PROG CODE», o uno nuevo.
@@ -127,18 +130,74 @@ class academico_plan {
             $fila['id'] = (int)$previa->id;
         }
         $id = academico_store::guardar('gmk_academico_materia', $fila, $actor);
+        // Avance de los alumnos del plan para ESTE curso, dentro de la misma transacción. No se dispara
+        // learningplancourse_added: su observador recorre todos los cursos de todos los alumnos del plan (S318: 121 s y
+        // PHP-FPM lo cortó). Se crea lo mismo que create_learningplan_user_progress, solo para el curso nuevo.
+        if ($nuevoEnPlan) {
+            self::avance($planid, $lpc, $curso, $periodo);
+            self::relaciones((int)$lpc->id);
+        }
         $tx->allow_commit();
 
-        // Avance de los alumnos del plan: el observador de learningplancourse_added (fuera de la transacción).
-        if ($nuevoEnPlan) {
-            \local_sc_learningplans\event\learningplancourse_added::create([
-                'context' => \context_system::instance(), 'objectid' => $curso->id,
-                'other' => ['learningPlanId' => $planid, 'required' => 1, 'learningCourseId' => $lpc->id],
-            ])->trigger();
-        }
         $alumnos = $DB->count_records('gmk_course_progre', ['learningplanid' => $planid, 'courseid' => $curso->id]);
         return ['id' => (int)$id, 'courseid' => (int)$curso->id, 'cursocreado' => $creado, 'learningcourseid' => (int)$lpc->id,
             'alumnos' => $alumnos, 'reactivada' => (bool)$previa];
+    }
+
+    /** Igual que progress_manager::create_learningplan_user_progress, para un solo curso y en lote. */
+    private static function avance(int $planid, $lpc, $curso, $periodo) {
+        global $DB, $CFG;
+        $rol = $DB->get_field('role', 'id', ['shortname' => 'student']);
+        $primero = $DB->get_records('local_learning_periods', ['learningplanid' => $planid], 'id ASC', 'id', 0, 1);
+        $primero = $primero ? (int)reset($primero)->id : 0;
+        $ya = $DB->get_fieldset_select('gmk_course_progre', 'userid', 'learningplanid = ? AND courseid = ?', [$planid, $curso->id]);
+        $ya = array_flip($ya);
+        $usuarios = $DB->get_fieldset_sql('SELECT DISTINCT lu.userid FROM {local_learning_users} lu JOIN {user} u ON u.id = lu.userid
+            WHERE lu.learningplanid = ? AND lu.userroleid = ? AND u.deleted = 0', [$planid, $rol]);
+        $cf = [];
+        try {
+            foreach (\core_course\customfield\course_handler::create()->get_instance_data($curso->id) as $d) {
+                $cf[$d->get_field()->get('shortname')] = $d->get_value();
+            }
+        } catch (\Throwable $e) { $cf = []; }
+        $creditos = 0;
+        try {
+            require_once($CFG->dirroot . '/local/sc_learningplans/classes/local/credit_resolver.php');
+            $creditos = (int)\local_sc_learningplans\local\credit_resolver::resolve($planid, (int)$curso->id);
+        } catch (\Throwable $e) { $creditos = 0; }
+        $pre = null;
+        if (!empty($cf['pre'])) {
+            $pre = json_encode(array_values(array_filter(array_map(function ($sn) use ($DB) {
+                $c = $DB->get_record('course', ['shortname' => trim($sn)], 'id, fullname');
+                return $c ? ['name' => $c->fullname, 'id' => $c->id] : null;
+            }, explode(',', $cf['pre'])))));
+        }
+        $now = time(); $filas = [];
+        foreach ($usuarios as $uid) {
+            if (isset($ya[$uid])) { continue; }
+            $o = (object)['userid' => $uid, 'learningplanid' => $planid, 'courseid' => $curso->id, 'coursename' => $curso->fullname,
+                'periodid' => $periodo->id, 'periodname' => \core_text::substr((string)$periodo->name, 0, 64),
+                'status' => ((int)$periodo->id === $primero) ? 1 : 0, 'credits' => $creditos, 'progress' => 0, 'grade' => 0,
+                'timecreated' => $now, 'timemodified' => $now];
+            if ($pre !== null) { $o->prerequisites = \core_text::substr($pre, 0, 64); }
+            if (isset($cf['tc']) && $cf['tc'] !== '') { $o->tc = (int)$cf['tc']; }
+            if (isset($cf['p']) && $cf['p'] !== '') { $o->practicalhours = $cf['p']; }
+            if (isset($cf['t']) && $cf['t'] !== '') { $o->teoricalhours = $cf['t']; }
+            $filas[] = $o;
+        }
+        if ($filas) { $DB->insert_records('gmk_course_progre', $filas); }
+        return count($filas);
+    }
+
+    /** Relación con los cursos del mismo periodo (lo que hace el observador con relate_course_with_current_period_courses). */
+    private static function relaciones(int $lpcid) {
+        global $CFG;
+        $f = $CFG->dirroot . '/local/sc_learningplans/libs/courselib.php';
+        if (!file_exists($f)) { return; }
+        require_once($f);
+        if (function_exists('relate_course_with_current_period_courses')) {
+            relate_course_with_current_period_courses($lpcid);
+        }
     }
 
     public static function quitar(int $id, int $actor, string $quien = ''): array {
