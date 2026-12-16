@@ -53,7 +53,23 @@ class tarea {
     private static function meta(int $cmid): \stdClass {
         global $DB;
         $m = $DB->get_record('gmk_aula_tarea', ['cmid' => $cmid]);
-        return $m ?: (object)['cmid' => $cmid, 'minpalabras' => reglas::tarea_min_palabras(), 'creadorid' => 0];
+        return $m ?: (object)['cmid' => $cmid, 'minpalabras' => reglas::tarea_min_palabras(), 'creadorid' => 0, 'anulada' => 0];
+    }
+
+    /** ¿La tarea está anulada? (doc 88 G.3 n.º 15) */
+    public static function anulada(int $cmid): bool {
+        global $DB;
+        return (bool)$DB->get_field('gmk_aula_tarea', 'anulada', ['cmid' => $cmid]);
+    }
+
+    /** cmids anulados de una lista (para componentes de nota). */
+    public static function anuladas(array $cmids): array {
+        global $DB;
+        if (!$cmids) {
+            return [];
+        }
+        [$in, $pr] = $DB->get_in_or_equal(array_values($cmids));
+        return array_map('intval', $DB->get_fieldset_select('gmk_aula_tarea', 'cmid', "anulada = 1 AND cmid $in", $pr));
     }
 
     /** Datos de una entrega (texto, archivos, nota). */
@@ -111,6 +127,13 @@ class tarea {
             'minPalabras' => (int)$m->minpalabras,
             'creadaEnAula' => !empty($m->id),
             'visible' => (bool)$cm->visible,
+            'anulada' => !empty($m->anulada),
+            'anulacion' => !empty($m->anulada) ? [
+                'motivo' => (string)$m->anuladamotivo,
+                'por' => $m->anuladapornombre !== '' ? (string)$m->anuladapornombre
+                    : ((int)$m->anuladapor > 0 ? base::nombre_usuario((int)$m->anuladapor) : ''),
+                'ts' => (int)$m->timeanulada,
+            ] : null,
         ];
     }
 
@@ -189,6 +212,9 @@ class tarea {
         $as = self::cargar_assign($cm);
         $actual = self::entrega($as, $a->userid);
         $m = self::meta($cmid);
+        if (!empty($m->anulada)) {
+            throw new regla_exception('tarea_anulada', 'Esta tarea fue anulada: ya no recibe entregas');
+        }
         reglas::validar_entrega($texto, $actual['entregada'], (int)$as->get_instance()->duedate, time(), (int)$m->minpalabras);
 
         return $a->como(function() use ($as, $texto, $archivos, $a) {
@@ -237,6 +263,9 @@ class tarea {
             throw new regla_exception('alumno', 'Ese alumno no es del grupo');
         }
         $cm = base::cm_de_clase($cmid, 'assign', $clase);
+        if (self::anulada($cmid)) {
+            throw new regla_exception('tarea_anulada', 'Esta tarea fue anulada: no se califica');
+        }
         $as = self::cargar_assign($cm);
         $e = self::entrega($as, $userid);
         if (!$e['entregada']) {
@@ -257,5 +286,44 @@ class tarea {
         // Queda como calificador el docente (no el usuario de servicio de la API).
         $DB->set_field('assign_grades', 'grader', $a->userid, ['assignment' => $as->get_instance()->id, 'userid' => $userid]);
         return ['ok' => true, 'nota' => $n];
+    }
+
+    /**
+     * Anula una tarea publicada (doc 88 G.3 n.º 15). Solo el docente del grupo o Académico, con motivo.
+     * La retira a los alumnos (actividad oculta en Moodle), deja de recibir entregas y de contar en la
+     * nota (componente «tareas»), y CONSERVA las entregas y notas que ya hubiera. No se puede deshacer.
+     */
+    public static function anular(actor $a, int $classid, int $cmid, string $motivo): array {
+        global $DB, $CFG;
+        require_once($CFG->dirroot . '/course/lib.php');
+        $clase = base::clase($classid);
+        if (!base::es_docente($clase, $a->userid) && $a->rol !== 'academico') {
+            throw new regla_exception('no_es_tuyo', 'Solo el docente del grupo o Académico anulan una tarea');
+        }
+        $motivo = reglas::validar_motivo_anulacion($motivo);
+        $cm = base::cm_de_clase($cmid, 'assign', $clase);
+        $m = $DB->get_record('gmk_aula_tarea', ['cmid' => $cmid]);
+        if ($m && !empty($m->anulada)) {
+            throw new regla_exception('ya_anulada', 'Esa tarea ya está anulada');
+        }
+        $ahora = time();
+        $datos = [
+            'anulada' => 1, 'anuladamotivo' => $motivo, 'anuladapor' => (int)$a->userid,
+            'anuladapornombre' => \core_text::substr((string)$a->nombre, 0, 255), 'timeanulada' => $ahora,
+        ];
+        if ($m) {
+            $DB->update_record('gmk_aula_tarea', (object)(['id' => $m->id] + $datos));
+        } else {
+            // Tarea creada fuera de la v332 (en Moodle): se registra al anularla.
+            $DB->insert_record('gmk_aula_tarea', (object)([
+                'cmid' => $cmid, 'classid' => $classid, 'minpalabras' => reglas::tarea_min_palabras(),
+                'creadorid' => 0, 'timecreated' => $ahora,
+            ] + $datos));
+        }
+        if ($cm->visible) {
+            set_coursemodule_visible($cmid, 0);
+        }
+        base::refrescar_cm((int)$clase->corecourseid, $cmid);
+        return ['ok' => true, 'cmid' => $cmid, 'anulada' => true, 'ts' => $ahora];
     }
 }

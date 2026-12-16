@@ -5356,5 +5356,26 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210051, 'local', 'grupomakro_core');
     }
 
+    // 20261210200 · Aula (H7, A.5 / doc 88 G.3 n.º 15): anular una tarea publicada, con motivo,
+    // sin borrar entregas. Campos nuevos en gmk_aula_tarea + WS local_grupomakro_aula_tarea_anular.
+    if ($oldversion < 20261210200) {
+        $table = new xmldb_table('gmk_aula_tarea');
+        $campos = [
+            new xmldb_field('anulada', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'timecreated'),
+            new xmldb_field('anuladamotivo', XMLDB_TYPE_TEXT, null, null, null, null, null, 'anulada'),
+            new xmldb_field('anuladapor', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'anuladamotivo'),
+            new xmldb_field('anuladapornombre', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, '', 'anuladapor'),
+            new xmldb_field('timeanulada', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'anuladapornombre'),
+        ];
+        if ($dbman->table_exists($table)) {
+            foreach ($campos as $f) {
+                if (!$dbman->field_exists($table, $f)) {
+                    $dbman->add_field($table, $f);
+                }
+            }
+        }
+        upgrade_plugin_savepoint(true, 20261210200, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

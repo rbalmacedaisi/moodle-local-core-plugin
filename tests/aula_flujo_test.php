@@ -137,6 +137,44 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame(0, $porid[$this->al2->id]['tareas']);
     }
 
+    /** Doc 88 G.3 n.º 15 (A.5): una tarea publicada se anula con motivo, sin borrar entregas. */
+    public function test_anular_tarea_publicada(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = tarea::crear($this->a($this->doc), $cid, 'Para anular', $this->hoy(3))['cmid'];
+        $txt = str_repeat('palabra ', 90);
+        tarea::entregar($this->a($this->al1), $cid, $cmid, $txt);
+        $this->resetDebugging(); // observador previo (assign_submission_created), no es del aula
+
+        $this->falla(fn() => tarea::anular($this->a($this->doc2), $cid, $cmid, 'Motivo suficientemente largo'), 'no_es_tuyo');
+        $this->falla(fn() => tarea::anular($this->a($this->al1), $cid, $cmid, 'Motivo suficientemente largo'), 'no_es_tuyo');
+        $this->falla(fn() => tarea::anular($this->a($this->doc), $cid, $cmid, 'corto'), 'motivo');
+        $r = tarea::anular($this->a($this->doc), $cid, $cmid, '  Se publicó en el grupo equivocado  ');
+        $this->assertTrue($r['anulada']);
+        $this->falla(fn() => tarea::anular($this->a($this->doc), $cid, $cmid, 'Otra vez la misma tarea'), 'ya_anulada');
+
+        // Entrega conservada; ya no recibe entregas ni calificaciones; el alumno no la ve.
+        $as = $DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $this->assertTrue($DB->record_exists('assign_submission', ['assignment' => $as, 'userid' => $this->al1->id, 'status' => 'submitted']));
+        $this->falla(fn() => tarea::entregar($this->a($this->al2), $cid, $cmid, $txt), 'tarea_anulada');
+        $this->falla(fn() => tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, 90), 'tarea_anulada');
+        $this->assertNotContains($cmid, array_column(tarea::listar($this->a($this->al1), $cid), 'cmid'));
+        $mia = array_column(tarea::listar($this->a($this->doc), $cid), null, 'cmid')[$cmid];
+        $this->assertTrue($mia['anulada']);
+        $this->assertSame('Se publicó en el grupo equivocado', $mia['anulacion']['motivo']);
+        $this->assertSame(1, $mia['entregas']);
+        $c = componentes::de_clase($this->a($this->doc), $cid);
+        $this->assertArrayNotHasKey($cmid, $c['alumnos'][0]['detalle']['tareas']);
+
+        // Académico también puede anular (otra tarea).
+        $cm2 = tarea::crear($this->a($this->doc), $cid, 'Otra', $this->hoy(3))['cmid'];
+        $ac = $this->a($this->doc2, 'academico');
+        $ac->nombre = 'Coordinación Académica';
+        tarea::anular($ac, $cid, $cm2, 'Duplicada con la tarea anterior');
+        $fila = array_column(tarea::listar($this->a($this->doc), $cid), null, 'cmid')[$cm2];
+        $this->assertSame('Coordinación Académica', $fila['anulacion']['por']);
+    }
+
     public function test_evaluacion_con_preguntas_propias(): void {
         $cid = (int)$this->clase->id;
         $this->falla(fn() => cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 30, 'preguntas' => [['q' => 'x', 'options' => ['a', 'b'], 'answer' => 0]]]), 'etapa');
