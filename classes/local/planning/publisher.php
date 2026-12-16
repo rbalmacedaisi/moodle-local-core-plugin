@@ -221,6 +221,15 @@ class publisher {
                         : 'Se decidió como módulo sin horario (Próximo periodo): no se crea como clase.';
                 }
             }
+            // v332 (H10, A295): TI puede quitar una materia del plan; el borrador del tablero la conserva. No se publica
+            // (create_group_class la colgaría de otro plan que tenga el mismo curso).
+            $gplans = array_values(array_unique(array_filter(array_map('intval', array_merge((array)($g['plans'] ?? []), [(int)($g['planid'] ?? 0)])))));
+            if ($gplans && !$row['classid']) {
+                list($insql, $inp) = $DB->get_in_or_equal($gplans, SQL_PARAMS_NAMED, 'pl');
+                if (!$DB->record_exists_select('local_learning_courses', "courseid = :cid AND learningplanid $insql", ['cid' => (int)$g['courseid']] + $inp)) {
+                    $row['blocks'][] = 'La asignatura ya no está en el plan de su carrera (la quitaron del plan): quite este grupo del tablero o vuelva a agregarla al plan.';
+                }
+            }
             $half = (int)($pub['pending'][$g['key']] ?? 0);
             if ($half && !$row['classid'] && $DB->record_exists('gmk_class', ['id' => $half])) {
                 $row['blocks'][] = 'La publicación anterior de este grupo se cortó a medias (clase ' . $half . ', incompleta). '
@@ -814,11 +823,12 @@ class publisher {
             $llc = $DB->get_record('local_learning_courses', ['courseid' => $g['courseid'], 'learningplanid' => (int)$g['planid']],
                 '*', IGNORE_MULTIPLE);
         }
-        if (!$llc) {
+        if (!$llc && empty($g['plans'])) {
+            // v332 (H10, A295): solo sin carreras conocidas; si el grupo tiene carreras y ninguna tiene el curso, no se cuelga de otra.
             $llc = $DB->get_record('local_learning_courses', ['courseid' => $g['courseid']], '*', IGNORE_MULTIPLE);
         }
         if (!$llc) {
-            throw new \moodle_exception('La asignatura no está en ningún plan.');
+            throw new \moodle_exception('La asignatura no está en el plan de la carrera del grupo.');
         }
         $course = $DB->get_record('course', ['id' => $g['courseid']], 'id, fullname', MUST_EXIST);
         $planname = (string)$DB->get_field('local_learning_plans', 'name', ['id' => $llc->learningplanid]);
