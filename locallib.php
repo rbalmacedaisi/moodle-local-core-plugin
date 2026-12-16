@@ -10957,11 +10957,18 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
     }
     $gitems = $DB->get_records_select('grade_items',
         "categoryid = :cat AND itemtype IN ('mod','manual') AND itemnumber = 0",
-        ['cat' => $class->gradecategoryid], '', 'id, aggregationcoef');
+        ['cat' => $class->gradecategoryid], '', 'id, aggregationcoef, aggregationcoef2');
     if (empty($gitems)) {
         return ['ok' => false, 'error' => 'No hay actividades calificables en esta clase.'];
     }
-    $wsum = array_sum(array_column((array)$gitems, 'aggregationcoef'));
+    // The weight check follows the category's aggregation, as gmk_batch_weighted_grades does: weighted mean (10) and
+    // simple weighted mean (2) use aggregationcoef; natural (13) and the rest use aggregationcoef2 (a fraction of 1).
+    // Before, it always summed aggregationcoef, so classes with natural aggregation (most migrated classes) read
+    // "0 %" and the expired-class task never closed them (H6, 16-dic-2026).
+    $cagg = (int)($DB->get_field('grade_categories', 'aggregation', ['id' => $class->gradecategoryid]) ?? 13);
+    $wsum = ($cagg === 10 || $cagg === 2)
+        ? array_sum(array_column((array)$gitems, 'aggregationcoef'))
+        : 100.0 * array_sum(array_column((array)$gitems, 'aggregationcoef2'));
     if (abs($wsum - 100.0) > 0.5) {
         return ['ok' => false,
                 'error' => "Las ponderaciones suman {$wsum}% — deben sumar exactamente 100%."];
