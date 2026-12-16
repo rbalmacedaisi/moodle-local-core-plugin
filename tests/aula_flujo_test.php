@@ -121,6 +121,7 @@ final class aula_flujo_test extends \advanced_testcase {
         tarea::calificar($this->a($this->doc), $cid, $cmid, $this->al1->id, 100, 'Bien');
         $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
         $this->assertEquals(100, $mia['nota']);
+        $this->assertStringContainsString('Bien', $mia['comentario'], 'el alumno ve el comentario del docente (P280)');
 
         $det = tarea::detalle($this->a($this->doc), $cid, $cmid);
         $this->assertCount(2, $det['filas']);
