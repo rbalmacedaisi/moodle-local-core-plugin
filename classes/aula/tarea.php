@@ -41,6 +41,7 @@ class tarea {
             'id' => $cm->instance, 'duedate' => $vence, 'cutoffdate' => $vence,
             'submissiondrafts' => 0, 'requiresubmissionstatement' => 0, 'grade' => 100,
         ]);
+        self::activar_comentarios((int)$cm->instance);
         $DB->insert_record('gmk_aula_tarea', (object)[
             'cmid' => $cmid, 'classid' => $classid,
             'minpalabras' => $minpalabras > 0 ? $minpalabras : reglas::tarea_min_palabras(),
@@ -48,6 +49,21 @@ class tarea {
         ]);
         base::refrescar_cm((int)$clase->corecourseid, $cmid);
         return ['cmid' => $cmid];
+    }
+
+    /**
+     * El comentario del docente se guarda en assignfeedback_comments, que solo guarda si el plugin
+     * de retroalimentación está activo en la tarea (P280: el alumno no veía el comentario).
+     */
+    private static function activar_comentarios(int $assignid): void {
+        global $DB;
+        $w = ['assignment' => $assignid, 'plugin' => 'comments', 'subtype' => 'assignfeedback', 'name' => 'enabled'];
+        $id = $DB->get_field('assign_plugin_config', 'id', $w);
+        if ($id) {
+            $DB->set_field('assign_plugin_config', 'value', '1', ['id' => $id]);
+        } else {
+            $DB->insert_record('assign_plugin_config', (object)($w + ['value' => '1']));
+        }
     }
 
     private static function meta(int $cmid): \stdClass {
@@ -265,6 +281,9 @@ class tarea {
         $cm = base::cm_de_clase($cmid, 'assign', $clase);
         if (self::anulada($cmid)) {
             throw new regla_exception('tarea_anulada', 'Esta tarea fue anulada: no se califica');
+        }
+        if (trim(strip_tags($comentario)) !== '') {
+            self::activar_comentarios((int)$cm->instance); // tareas creadas antes o desde Moodle
         }
         $as = self::cargar_assign($cm);
         $e = self::entrega($as, $userid);
