@@ -44,6 +44,7 @@ class plan_materia extends external_api {
             'learningcourseid' => new external_value(PARAM_INT, 'local_learning_courses.id'),
             'alumnos' => new external_value(PARAM_INT, 'avances del plan para esta materia'),
             'reactivada' => new external_value(PARAM_BOOL, 'la materia existía inactiva'),
+            'pendiente' => new external_value(PARAM_BOOL, 'curso, plan y avance los completa una tarea ad hoc de Moodle', VALUE_DEFAULT, false),
         ]);
     }
 
