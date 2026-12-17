@@ -13,4 +13,7 @@ return [
     // A295 (16-dic): TI agrega o quita materias del plan de estudios desde la v332.
     'local_grupomakro_academico_plan_agregar' => ['classname' => 'local_grupomakro_core\\external\\academico\\plan_materia', 'methodname' => 'agregar', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'A295: agrega una materia al plan (catálogo, plan de aprendizaje y avance de los alumnos)'],
     'local_grupomakro_academico_plan_quitar' => ['classname' => 'local_grupomakro_core\\external\\academico\\plan_materia', 'methodname' => 'quitar', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'A295: quita una materia del plan; conserva el historial de notas'],
+    // Inscripción anticipada (Ramiro, 17-dic-2026): preinscripción con prioridad sobre la asignación de Planificación.
+    'local_grupomakro_academico_preinscribir' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\preinscribir', 'type' => 'write', 'description' => 'Inscripción anticipada: preinscribe en una clase sin aprobar y reemplaza la asignación automática de la materia'],
+    'local_grupomakro_academico_quitar_preinscripcion' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\quitar_preinscripcion', 'type' => 'write', 'description' => 'Inscripción anticipada: quita la preinscripción (y con todo, la asignación) en una clase sin aprobar'],
 ];
