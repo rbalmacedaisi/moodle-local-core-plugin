@@ -160,6 +160,18 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame($hoy, contenido::bbb_actual($this->clase, $t));
     }
 
+    /** T435: sin matrícula activa en el curso, la clase en vivo explica el porqué (antes «Curso o actividad no accesible»). */
+    public function test_bbb_sin_matricula_activa(): void {
+        global $DB;
+        $t = time();
+        $cm = (int)$this->getDataGenerator()->create_module('bigbluebuttonbn', ['course' => $this->course->id, 'section' => 1,
+            'openingtime' => $t - 600, 'closingtime' => $t + 7200])->cmid;
+        $ue = $DB->get_record_sql('SELECT ue.* FROM {user_enrolments} ue JOIN {enrol} e ON e.id = ue.enrolid
+                                    WHERE e.courseid = ? AND ue.userid = ?', [$this->course->id, $this->al2->id], MUST_EXIST);
+        $DB->set_field('user_enrolments', 'status', ENROL_USER_SUSPENDED, ['id' => $ue->id]);
+        $this->falla(fn() => contenido::bbb($this->a($this->al2), (int)$this->clase->id, $cm), 'sin_matricula');
+    }
+
     /** Doc 88 G.3 n.º 15 (A.5): una tarea publicada se anula con motivo, sin borrar entregas. */
     public function test_anular_tarea_publicada(): void {
         global $DB;

@@ -270,6 +270,12 @@ class contenido {
         if ($esalumno && !get_fast_modinfo((int)$clase->corecourseid, $a->userid)->get_cm($cmid)->uservisible) {
             throw new regla_exception('no_disponible', 'Esta sala todavía no está disponible');
         }
+        // BBB exige acceso real al curso de Moodle (require_login): sin matrícula activa decía «Curso o actividad no accesible».
+        if (!is_enrolled(\context_course::instance((int)$clase->corecourseid), $a->userid, '', true)) {
+            throw new regla_exception('sin_matricula', $esalumno
+                ? 'No puedes entrar a la clase en vivo: tu matrícula en el curso de esta materia no está activa en el aula. Pide a Registros que la revise.'
+                : 'No puedes entrar a la clase en vivo: no estás matriculado como docente en el curso de esta materia en el aula. Pide a Académico que lo revise.');
+        }
         $r = $a->como(function() use ($cm, $clase) {
             return \local_grupomakro_core\external\activity\get_bbb_module_url::execute((string)$cm->id, (string)$clase->corecourseid);
         });
