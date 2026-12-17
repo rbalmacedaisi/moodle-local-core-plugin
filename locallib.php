@@ -744,6 +744,29 @@ function get_teachers_disponibility($params)
     return $teachersDisponibility;
 }
 
+/**
+ * H6 v332 (T457): quita las clases terminadas de la lista que se usa para ver choques de horario del docente.
+ * Terminada = cerrada en Moodle (closed = 1) o grupo v332 con el acta cerrada (gmk_academico_grupo.estado = 'cerrado'),
+ * igual que reglas.conflictoGrupo de la v332. No cambia ninguna clase.
+ */
+function gmk_v332_sin_terminadas($classes)
+{
+    global $DB;
+    if (empty($classes)) {
+        return $classes;
+    }
+    $cerrados = [];
+    if ($DB->get_manager()->table_exists('gmk_academico_grupo')) {
+        list($insql, $inparams) = $DB->get_in_or_equal(array_keys($classes), SQL_PARAMS_NAMED);
+        foreach ($DB->get_records_select('gmk_academico_grupo', "classid $insql AND estado = :cerr", $inparams + ['cerr' => 'cerrado'], '', 'id, classid') as $r) {
+            $cerrados[(int)$r->classid] = true;
+        }
+    }
+    return array_filter($classes, function ($c) use ($cerrados) {
+        return empty($c->closed) && !isset($cerrados[(int)$c->id]);
+    });
+}
+
 function check_class_schedule_availability($instructorIds, $classDays, $initTime, $endTime, $classroomId = '', $classId = null, $initDate = null, $endDate = null)
 {
     //Check the instructor availability
@@ -818,6 +841,11 @@ function check_class_schedule_availability($instructorIds, $classDays, $initTime
         if ($classId) {
             unset($alreadyAsignedClasses[$classId]);
         }
+
+        // H6 v332 (T457): un grupo terminado no ocupa el horario del docente. Terminado = clase cerrada en Moodle
+        // (closed = 1) o grupo v332 con el acta cerrada (gmk_academico_grupo.estado = 'cerrado'). Es la regla de la v332
+        // (reglas.conflictoGrupo ignora los grupos cerrados). Solo afecta a esta validación: no cambia la clase.
+        $alreadyAsignedClasses = gmk_v332_sin_terminadas($alreadyAsignedClasses);
 
         foreach ($alreadyAsignedClasses as $alreadyAsignedClass) {
             // Date Range Check: Skip if ranges do not overlap
@@ -1029,7 +1057,7 @@ function get_potential_class_teachers($params)
                 return null;
             }
 
-            $alreadyAsignedClasses = list_classes(['instructorid' => $teacher->userid]);
+            $alreadyAsignedClasses = gmk_v332_sin_terminadas(list_classes(['instructorid' => $teacher->userid]));
             if ($params['classId']) {
                 // print_object($alreadyAsignedClasses);
                 unset($alreadyAsignedClasses[$params['classId']]);
