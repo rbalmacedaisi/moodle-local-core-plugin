@@ -5351,9 +5351,10 @@ if ($oldversion < 20261001093) {
 
     // A209 · servicio nuevo local_grupomakro_portales_set_password (sin cambios de tablas; el salto de versión
     // hace que Moodle registre la función). Agregarla también al servicio externo de la API ISI.
-    // Bloque 20261210051 de db/upgrade-portales.php; la versión del plugin sube a 20261210190.
-    if ($oldversion < 20261210051) {
-        upgrade_plugin_savepoint(true, 20261210051, 'local', 'grupomakro_core');
+    // Bloque 20261210051 de db/upgrade-portales.php; la versión del plugin sube a 20261210190. Su savepoint usa 20261210190 (no 051):
+    // con 051 detrás del de 20261210180 un upgrade desde producción (20261001143) aborta con cannotdowngrade.
+    if ($oldversion < 20261210190) {
+        upgrade_plugin_savepoint(true, 20261210190, 'local', 'grupomakro_core');
     }
 
     // 20261210200 · Aula (H7, A.5 / doc 88 G.3 n.º 15): anular una tarea publicada, con motivo,
