@@ -325,13 +325,19 @@ Vue.component('period-projection', {
                         <div v-if="!poolRows.length" class="tl-plan-empty">Nada que juntar con este filtro.</div>
                     </div>
                     <div v-else class="tl-proj-pool-list">
-                        <div class="tl-cfg-help mb-1">No llegan a {{ min }} ni juntando los periodos en que pueden moverse sin romper prelaciones. Se pueden abrir por
-                            excepción o como módulo desde "Próximo periodo".<template v-if="future.pooling.unsolved_later"> Hay además {{ future.pooling.unsolved_later }}
+                        <div class="tl-cfg-help mb-1">No llegan a {{ min }} ni juntando los periodos en que pueden moverse sin romper prelaciones. Se pueden abrir de
+                            todas formas o como módulo con los botones de cada fila (o desde "Próximo periodo").<template v-if="future.pooling.unsolved_later"> Hay además {{ future.pooling.unsolved_later }}
                             casos en periodos lejanos: cambian con los nuevos ingresos.</template></div>
                         <div v-for="u in poolUnsolved" :key="u.key" class="tl-proj-pool-row">
                             <div style="flex:1"><b>{{ u.name }}</b> <span class="tl-cfg-help">· {{ u.jornada || 'sin jornada' }} · {{ u.students.length }} estudiante(s)</span>
                                 <span v-if="poolException(u)" class="tl-plan-tag tl-plan-tag-nivel">ya decidido: {{ decisionLabel(poolException(u)).toLowerCase() }}</span></div>
                             <button class="tl-proj-flexbtn" @click="poolDetail = Object.assign({ unsolved: true, cohorts: [{ k: 0, period: u.period, action: 'a_tiempo', shift: 0, students: u.students }], blocked: [] }, u)">Ver estudiantes</button>
+                            <!-- v332 (H10, pedido de Ramiro 12-dic): acciones directas para lo que no tiene solución por quórum -->
+                            <template v-if="canEdit && u.k === 0">
+                                <button class="tl-proj-flexbtn" @click="unsolvedDecide(u, 'modulo')" title="Elegir a quién se carga como módulo (sin horario ni pago) antes de confirmar">Crear módulo…</button>
+                                <button class="tl-cfg-btn" @click="unsolvedDecide(u, 'grupo')" :title="'Abre como grupo aunque no llegue al mínimo de ' + min + '; se confirma antes de guardar'">Abrir de todas formas…</button>
+                            </template>
+                            <span v-else-if="canEdit" class="tl-cfg-help">se decide al planificar {{ u.period }}</span>
                         </div>
                     </div>
                 </template>
@@ -1523,6 +1529,17 @@ Vue.component('period-projection', {
         // Estudiantes del grupo juntado: los que les toca en cada jornada elegida.
         juntarCount(it) {
             return (it.jornadaOpts || []).filter(o => this.exc.jornadas.includes(o.jornada)).reduce((s, o) => s + o.ready, 0);
+        },
+        // v332 (H10): "Sin solución" -> abre la misma ventana de "Decidir apertura" con el modo ya elegido.
+        unsolvedDecide(u, mode) {
+            this.decideKey(this.poolEkey(u));
+            if (!this.exc || !this.exc.show) return;
+            this.exc.mode = mode;
+            if (!this.exc.note) {
+                this.exc.note = mode === 'modulo'
+                    ? 'Sin solución de quórum (no llega a ' + this.min + ' ni juntando periodos): se carga como módulo.'
+                    : 'Sin solución de quórum (no llega a ' + this.min + ' ni juntando periodos): se abre de todas formas.';
+            }
         },
         decideKey(ekey) {
             for (const r of this.allRows) {

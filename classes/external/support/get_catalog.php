@@ -72,6 +72,7 @@ class get_catalog extends external_api {
             'message' => $r['message'] ?? '',
             'url' => $r['url'] ?? '',
             'label' => $r['label'] ?? '',
+            'areaid' => (int)($r['areaid'] ?? 0),
         ];
     }
 
@@ -117,6 +118,7 @@ class get_catalog extends external_api {
                 'message' => new external_value(PARAM_TEXT, 'Explanation'),
                 'url' => new external_value(PARAM_RAW, 'WhatsApp link with the initial message'),
                 'label' => new external_value(PARAM_TEXT, 'Button text'),
+                'areaid' => new external_value(PARAM_INT, 'Help desk area to open instead of a link (0 = use url)', VALUE_DEFAULT, 0),
             ], 'Access restriction to redirect (mora -> Cobros)', VALUE_OPTIONAL),
         ]);
     }

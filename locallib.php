@@ -744,6 +744,29 @@ function get_teachers_disponibility($params)
     return $teachersDisponibility;
 }
 
+/**
+ * H6 v332 (T457): quita las clases terminadas de la lista que se usa para ver choques de horario del docente.
+ * Terminada = cerrada en Moodle (closed = 1) o grupo v332 con el acta cerrada (gmk_academico_grupo.estado = 'cerrado'),
+ * igual que reglas.conflictoGrupo de la v332. No cambia ninguna clase.
+ */
+function gmk_v332_sin_terminadas($classes)
+{
+    global $DB;
+    if (empty($classes)) {
+        return $classes;
+    }
+    $cerrados = [];
+    if ($DB->get_manager()->table_exists('gmk_academico_grupo')) {
+        list($insql, $inparams) = $DB->get_in_or_equal(array_keys($classes), SQL_PARAMS_NAMED);
+        foreach ($DB->get_records_select('gmk_academico_grupo', "classid $insql AND estado = :cerr", $inparams + ['cerr' => 'cerrado'], '', 'id, classid') as $r) {
+            $cerrados[(int)$r->classid] = true;
+        }
+    }
+    return array_filter($classes, function ($c) use ($cerrados) {
+        return empty($c->closed) && !isset($cerrados[(int)$c->id]);
+    });
+}
+
 function check_class_schedule_availability($instructorIds, $classDays, $initTime, $endTime, $classroomId = '', $classId = null, $initDate = null, $endDate = null)
 {
     //Check the instructor availability
@@ -818,6 +841,11 @@ function check_class_schedule_availability($instructorIds, $classDays, $initTime
         if ($classId) {
             unset($alreadyAsignedClasses[$classId]);
         }
+
+        // H6 v332 (T457): un grupo terminado no ocupa el horario del docente. Terminado = clase cerrada en Moodle
+        // (closed = 1) o grupo v332 con el acta cerrada (gmk_academico_grupo.estado = 'cerrado'). Es la regla de la v332
+        // (reglas.conflictoGrupo ignora los grupos cerrados). Solo afecta a esta validación: no cambia la clase.
+        $alreadyAsignedClasses = gmk_v332_sin_terminadas($alreadyAsignedClasses);
 
         foreach ($alreadyAsignedClasses as $alreadyAsignedClass) {
             // Date Range Check: Skip if ranges do not overlap
@@ -1029,7 +1057,7 @@ function get_potential_class_teachers($params)
                 return null;
             }
 
-            $alreadyAsignedClasses = list_classes(['instructorid' => $teacher->userid]);
+            $alreadyAsignedClasses = gmk_v332_sin_terminadas(list_classes(['instructorid' => $teacher->userid]));
             if ($params['classId']) {
                 // print_object($alreadyAsignedClasses);
                 unset($alreadyAsignedClasses[$params['classId']]);
@@ -10313,9 +10341,11 @@ function gmk_batch_weighted_grades(int $classId, array $userIds): array {
     foreach ($gitems as $gi) {
         $gid = (int)$gi->id;
         if ($cagg === 10 || $cagg === 2) {
+            // Weighted mean with every weight at 0 (many migrated classes): equal weights, a simple mean of the items
+            // (Ramiro, 16-dic-2026: migrated groups close with Moodle's final grade).
             $weightPctById[$gid] = $rawWeightSum > 0
                 ? ((float)$gi->aggregationcoef / $rawWeightSum) * 100
-                : 0.0;
+                : 100.0 / count($gitems);
         } else {
             $weightPctById[$gid] = (float)$gi->aggregationcoef2 * 100;
         }
@@ -10957,11 +10987,22 @@ require_once($CFG->dirroot . '/local/grupomakro_core/classes/local/academic_move
     }
     $gitems = $DB->get_records_select('grade_items',
         "categoryid = :cat AND itemtype IN ('mod','manual') AND itemnumber = 0",
-        ['cat' => $class->gradecategoryid], '', 'id, aggregationcoef');
+        ['cat' => $class->gradecategoryid], '', 'id, aggregationcoef, aggregationcoef2');
     if (empty($gitems)) {
         return ['ok' => false, 'error' => 'No hay actividades calificables en esta clase.'];
     }
-    $wsum = array_sum(array_column((array)$gitems, 'aggregationcoef'));
+    // The weight check follows the category's aggregation, as gmk_batch_weighted_grades does: weighted mean (10) and
+    // simple weighted mean (2) use aggregationcoef; natural (13) and the rest use aggregationcoef2 (a fraction of 1).
+    // Before, it always summed aggregationcoef, so classes with natural aggregation (most migrated classes) read
+    // "0 %" and the expired-class task never closed them (H6, 16-dic-2026).
+    $cagg = (int)($DB->get_field('grade_categories', 'aggregation', ['id' => $class->gradecategoryid]) ?? 13);
+    $wsum = ($cagg === 10 || $cagg === 2)
+        ? array_sum(array_column((array)$gitems, 'aggregationcoef'))
+        : 100.0 * array_sum(array_column((array)$gitems, 'aggregationcoef2'));
+    // Weighted mean with every weight at 0: gmk_batch_weighted_grades uses equal weights, so the close is valid.
+    if (($cagg === 10 || $cagg === 2) && abs($wsum) < 0.0001) {
+        $wsum = 100.0;
+    }
     if (abs($wsum - 100.0) > 0.5) {
         return ['ok' => false,
                 'error' => "Las ponderaciones suman {$wsum}% — deben sumar exactamente 100%."];
@@ -11528,6 +11569,10 @@ function local_grupomakro_create_express_activity($classid, $type, $name, $intro
         // Review options (during, immediately, open, closed)
         // 0 = none, or specific bitmask. We set 0 for now or standard.
         // Moodle 3.x/4.x requires these columns
+        // 20261210070 (H7): Moodle 4.2+ lee estos dos campos al crear el cuestionario
+        // (display_options::make_from_quiz); en 4.0 toman el mismo valor por defecto.
+        $moduleinfo->decimalpoints = 2;
+        $moduleinfo->questiondecimalpoints = -1;
         $moduleinfo->reviewattempt = 0;
         $moduleinfo->reviewcorrectness = 0;
         $moduleinfo->reviewmarks = 0;

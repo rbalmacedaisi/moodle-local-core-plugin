@@ -204,4 +204,59 @@ class setup {
         $result['missingusers'] = $missing;
         return $result;
     }
+
+    /** Temas del área Finanzas cuando deja WhatsApp y atiende en la mesa (v332, H14). */
+    const FINANZAS_TEMAS = [
+        ['Pagos y abonos', 'Pagos hechos, abonos y comprobantes.'],
+        ['Estado de cuenta y saldo', 'Dudas sobre lo que debes, saldo a favor o cuotas.'],
+        ['Facturas y recibos', 'Pedir o corregir una factura o un recibo.'],
+        ['Arreglos de pago', 'Acordar fechas o un plan para ponerte al día.'],
+        ['Otro', 'Cualquier otro tema de Finanzas.'],
+    ];
+
+    /**
+     * v332 (H14, 12-dic-2026): Finanzas deja de atender por WhatsApp y abre tickets
+     * en la mesa como las demás áreas. Idempotente: si el área ya no es externa no
+     * cambia nada; si no tiene temas activos crea los de FINANZAS_TEMAS. Los agentes
+     * los asigna TI en Ajustes > Agentes.
+     *
+     * @return array {changed, topics}
+     */
+    public static function finanzas_interna(): array {
+        global $DB;
+        $area = $DB->get_record('gmk_tkt_area', ['code' => 'finanzas']);
+        if (!$area) {
+            return ['changed' => false, 'topics' => 0];
+        }
+        $now = time();
+        $changed = false;
+        if (trim((string)$area->external_url) !== '') {
+            $area->external_url = '';
+            $area->external_label = '';
+            $area->external_message = null;
+            $area->description = 'Pagos, saldos, estado de cuenta, facturas y arreglos de pago.';
+            if (trim((string)$area->hours) === '') {
+                $area->hours = self::HOURS_OFFICE;
+            }
+            $area->active = 1;
+            $area->timemodified = $now;
+            $DB->update_record('gmk_tkt_area', $area);
+            $changed = true;
+        }
+        $made = 0;
+        if (!$DB->record_exists('gmk_tkt_category', ['areaid' => $area->id, 'active' => 1])) {
+            $sort = 0;
+            foreach (self::FINANZAS_TEMAS as [$name, $desc]) {
+                $sort += 10;
+                $DB->insert_record('gmk_tkt_category', (object)[
+                    'areaid' => $area->id, 'name' => $name, 'description' => $desc,
+                    'confidential' => 0, 'requires_attachment' => 0, 'autoassign' => 1,
+                    'priority_default' => 1, 'sla_first_response_min' => 20, 'sla_resolution_min' => 0,
+                    'active' => 1, 'sortorder' => $sort, 'timecreated' => $now, 'timemodified' => $now,
+                ]);
+                $made++;
+            }
+        }
+        return ['changed' => $changed, 'topics' => $made];
+    }
 }

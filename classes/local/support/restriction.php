@@ -66,6 +66,19 @@ class restriction {
         if (!$area) {
             return null;
         }
+        if (trim((string)$area->external_url) === '') {
+            // v332 (H14): Finanzas atiende en la mesa; el botón abre su área aquí mismo.
+            return [
+                'reason' => 'mora',
+                'title' => 'Tu acceso está restringido por facturas vencidas',
+                'message' => 'Esto lo resuelve Finanzas: escríbeles aquí mismo en la mesa de ayuda. '
+                    . 'Cuando regularices, el acceso se habilita solo en unos minutos.',
+                'url' => '',
+                'label' => 'Escribir a Finanzas',
+                'areaid' => (int)$area->id,
+                'since' => (int)$row->lastupdated,
+            ];
+        }
         $user = \core_user::get_user($userid);
         $message = $user ? strtr((string)config::get('tkt_mora_whatsapp'), [
             '{estudiante}' => fullname($user),
@@ -78,6 +91,7 @@ class restriction {
                 . 'Cuando regularices, el acceso se habilita solo en unos minutos.',
             'url' => manager::external_link($area, $message),
             'label' => (string)config::get('tkt_mora_label'),
+            'areaid' => 0,
             'since' => (int)$row->lastupdated,
         ];
     }
@@ -93,7 +107,7 @@ class restriction {
     private static function area(): ?stdClass {
         global $DB;
         $area = $DB->get_record('gmk_tkt_area', ['code' => self::AREA_CODE, 'active' => 1]);
-        return ($area && trim((string)$area->external_url) !== '') ? $area : null;
+        return $area ?: null;
     }
 
     /**
@@ -103,6 +117,23 @@ class restriction {
      */
     public static function on_ticket_created(stdClass $ticket, array $block, array $vars): void {
         $link = self::plain_link();
+        if ($link === '') {
+            // v332 (H14): Finanzas atiende en la mesa. Si ya le escribió a Finanzas no hace
+            // falta aviso; si abrió en otra área, se le indica y el agente ve la nota.
+            if ((int)($block['areaid'] ?? 0) > 0 && (int)$ticket->areaid === (int)$block['areaid']) {
+                manager::log_event((int)$ticket->id, 'financial_block', '', 'mora', 0);
+                return;
+            }
+            manager::insert_message($ticket, 0, manager::ROLE_SYSTEM,
+                'Vemos que tu acceso a la plataforma está restringido por facturas vencidas. Eso lo atiende Finanzas: '
+                . 'abre una solicitud en el área Finanzas de esta mesa de ayuda. Si tu consulta es por otro tema, '
+                . 'cuéntanos aquí y te ayudamos.', false);
+            manager::insert_message($ticket, 0, manager::ROLE_SYSTEM,
+                'Estudiante con acceso restringido por mora (estado financiero de Odoo). Se le indicó escribir a '
+                . 'Finanzas en la mesa. Si su consulta es por eso, puedes cerrar la solicitud.', true);
+            manager::log_event((int)$ticket->id, 'financial_block', '', 'mora', 0);
+            return;
+        }
         manager::system_message($ticket, 'financial_block', $vars + ['{enlace_cobros}' => $link]);
         $since = $block['since'] > 0 ? userdate($block['since'], '%d/%m/%Y %H:%M') : '';
         manager::insert_message($ticket, 0, manager::ROLE_SYSTEM,
