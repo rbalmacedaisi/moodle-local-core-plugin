@@ -286,3 +286,4 @@ $plugin->version   = 20261210222;         // A295 (S327a): plan_agregar deja la 
 $plugin->version   = 20261210223;         // A295 (S335): las relaciones del curso nuevo se insertan en lote, sin re-matricular a todo el plan (add_course_relations).
 $plugin->version   = 20261210224;         // Inscripcion anticipada (17-dic, provisional: H0 asigna el numero al unir): WS academico_preinscribir y academico_quitar_preinscripcion (clase sin aprobar: preinscripcion con prioridad sobre la cola de Planificacion; lleno es lleno).
 $plugin->version   = 20261210225;         // H6 A322 (18-dic): WS local_grupomakro_academico_cursos_estado (suspende o reactiva las inscripciones de alumno de un usuario, sin asignar roles ni desmatricular). Une h6/cursos-estado 2c8da9c1.
+$plugin->version   = 20261210226;         // H6 R62: delete_class borra tambien gmk_academico_acta/_grupo/_clase de la clase (antes quedaban huerfanas).
