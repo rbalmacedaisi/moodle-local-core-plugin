@@ -3292,6 +3292,14 @@ function delete_class($classId, $reason = null)
         gmk_log("WARN delete_class: no se pudo depurar draft para clase {$classid}: " . $draftex->getMessage());
     }
 
+    // H6 (R62): las filas de la v332 de esta clase (grupo, actas y clases dictadas) se van con ella; si no, quedan huérfanas.
+    $dbman = $DB->get_manager();
+    foreach (['gmk_academico_acta', 'gmk_academico_grupo', 'gmk_academico_clase'] as $tabla) {
+        if ($dbman->table_exists($tabla)) {
+            $DB->delete_records($tabla, ['classid' => $classid]);
+        }
+    }
+
     // Delete the class.
     return $DB->delete_records('gmk_class', ['id' => $classid]);
 }
