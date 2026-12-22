@@ -140,7 +140,7 @@ class contenido {
     }
 
     /** Detalle de un recurso para dibujarlo en la v332. */
-    public static function detalle(actor $a, int $classid, int $cmid): array {
+    public static function detalle(actor $a, int $classid, int $cmid, bool $registrarvista = true): array {
         global $DB;
         $clase = base::clase($classid);
         $esalumno = base::es_alumno($clase, $a->userid);
@@ -243,7 +243,7 @@ class contenido {
                     }
                 }
         }
-        if ($esalumno) {
+        if ($esalumno && $registrarvista) {
             // Marca de vista para finalización y reportes, como si lo hubiera abierto en Moodle.
             $a->como(function() use ($cm) {
                 $completion = new \completion_info($cm->get_course());
