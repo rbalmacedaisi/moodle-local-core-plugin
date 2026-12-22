@@ -2558,6 +2558,9 @@ try {
                 $new_due = (int)$enrollment_rec->duedate + ($extra_days * DAYSECS);
                 $DB->set_field('gmk_module_enrollment', 'duedate',      $new_due, ['id' => $enrollment_id]);
                 $DB->set_field('gmk_module_enrollment', 'timemodified', $now_t,   ['id' => $enrollment_id]);
+                // The module's activities may close earlier than the new deadline: grant this
+                // student the matching extension, or the portal keeps the submission closed.
+                \local_grupomakro_core\module_grading::sync_user_deadline((int)$enrollment_id);
                 $due_fmt = userdate($new_due, get_string('strftimedatefullshort', 'langconfig'));
                 $response = ['status' => 'success', 'data' => [
                     'duedate' => $new_due,

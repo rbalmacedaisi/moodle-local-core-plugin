@@ -32,5 +32,11 @@ class expire_module_requests extends \core\task\scheduled_task {
         if ($count > 0) {
             mtrace("[local_grupomakro_core] expired {$count} pending module invoice request(s).");
         }
+        // Keep module activities open until each student's module deadline (activities added
+        // or re-dated after enrolment would otherwise close before it).
+        $synced = \local_grupomakro_core\module_grading::sync_all_deadlines();
+        if ($synced > 0) {
+            mtrace("[local_grupomakro_core] module deadlines: {$synced} activity extension(s) granted.");
+        }
     }
 }

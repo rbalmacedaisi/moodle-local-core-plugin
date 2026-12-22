@@ -480,6 +480,120 @@ class module_grading {
      * ¿El curso es de práctica profesional? Mismas asignaturas que la
      * planificación trata "sin horario" (configurable; por nombre si no se configuró).
      */
+    /**
+     * Hace que las actividades del módulo respeten el plazo del estudiante.
+     *
+     * El plazo de cada estudiante vive en gmk_module_enrollment.duedate, pero la
+     * tarea del módulo puede tener su propia fecha límite general (la pone
+     * Académica al configurar el periodo). El portal trata esa fecha como cierre
+     * definitivo, así que al extender el plazo del módulo el envío seguía cerrado
+     * (caso 2026-12-22: 10012, extensión al 20-ene y la tarea cerrada el 21-dic).
+     * Aquí se concede a ese estudiante una prórroga (tareas) o una excepción de
+     * cierre (cuestionarios) hasta su plazo. Nunca acorta una fecha ya concedida.
+     *
+     * @return int número de actividades ajustadas
+     */
+    public static function sync_user_deadline(int $enrollmentid): int {
+        global $CFG, $DB, $USER;
+        require_once($CFG->dirroot . '/mod/assign/locallib.php');
+        require_once($CFG->dirroot . '/mod/quiz/lib.php');
+
+        $enr = $DB->get_record('gmk_module_enrollment', ['id' => $enrollmentid]);
+        if (!$enr || $enr->status !== 'active' || (int)$enr->duedate <= 0) {
+            return 0;
+        }
+        $class = $DB->get_record('gmk_class', ['id' => (int)$enr->classid], 'id, corecourseid, coursesectionid');
+        if (!$class || (int)$class->coursesectionid <= 0) {
+            return 0;
+        }
+        $due = (int)$enr->duedate;
+        $userid = (int)$enr->userid;
+        $changed = 0;
+
+        $cms = $DB->get_records_sql(
+            "SELECT cm.id, cm.instance, m.name AS modname
+               FROM {course_modules} cm
+               JOIN {modules} m ON m.id = cm.module
+              WHERE cm.section = :sectionid AND cm.deletioninprogress = 0
+                AND m.name IN ('assign', 'quiz')",
+            ['sectionid' => (int)$class->coursesectionid]);
+
+        foreach ($cms as $cm) {
+            if ($cm->modname === 'assign') {
+                $a = $DB->get_record('assign', ['id' => (int)$cm->instance], 'id, duedate, cutoffdate');
+                if (!$a) {
+                    continue;
+                }
+                $closesbefore = ((int)$a->duedate > 0 && (int)$a->duedate < $due)
+                    || ((int)$a->cutoffdate > 0 && (int)$a->cutoffdate < $due);
+                if (!$closesbefore) {
+                    continue;
+                }
+                list($course, $cminfo) = get_course_and_cm_from_cmid((int)$cm->id, 'assign');
+                $assign = new \assign(\context_module::instance((int)$cm->id), $cminfo, $course);
+                $flags = $assign->get_user_flags($userid, true);
+                $old = (int)$flags->extensionduedate;
+                if ($old >= $due) {
+                    continue;
+                }
+                $flags->extensionduedate = $due;
+                if ($assign->update_user_flags($flags)) {
+                    \mod_assign\event\extension_granted::create_from_assign($assign, $userid)->trigger();
+                    $DB->insert_record('gmk_assignment_extension_log', (object)[
+                        'modname' => 'assign', 'assignid' => (int)$a->id, 'userid' => $userid,
+                        'old_duedate' => $old ?: null, 'new_duedate' => $due,
+                        'actor_userid' => isset($USER->id) ? (int)$USER->id : 0,
+                        'reason' => 'Plazo del módulo (inscripción ' . (int)$enr->id . ')',
+                        'timecreated' => time(),
+                    ]);
+                    $changed++;
+                }
+            } else {
+                $q = $DB->get_record('quiz', ['id' => (int)$cm->instance], '*');
+                if (!$q || (int)$q->timeclose <= 0 || (int)$q->timeclose >= $due) {
+                    continue;
+                }
+                $ovr = $DB->get_record('quiz_overrides', ['quiz' => (int)$q->id, 'userid' => $userid]);
+                if ($ovr && (int)$ovr->timeclose >= $due) {
+                    continue;
+                }
+                if ($ovr) {
+                    $ovr->timeclose = $due;
+                    $DB->update_record('quiz_overrides', $ovr);
+                } else {
+                    $ovr = (object)['quiz' => (int)$q->id, 'userid' => $userid, 'timeclose' => $due];
+                    $ovr->id = $DB->insert_record('quiz_overrides', $ovr);
+                }
+                quiz_update_events($q, $ovr);
+                \cache::make('mod_quiz', 'overrides')->delete("{$q->id}_u_{$userid}");
+                $changed++;
+            }
+        }
+        return $changed;
+    }
+
+    /**
+     * Aplica sync_user_deadline() a todas las inscripciones activas con plazo vigente.
+     * Lo corre la tarea horaria: cubre actividades nuevas o fechas cambiadas después
+     * de inscribir.
+     *
+     * @return int actividades ajustadas
+     */
+    public static function sync_all_deadlines(): int {
+        global $DB;
+        $ids = $DB->get_fieldset_select('gmk_module_enrollment', 'id',
+            'status = :s AND duedate > :now', ['s' => 'active', 'now' => time()]);
+        $total = 0;
+        foreach ($ids as $id) {
+            try {
+                $total += self::sync_user_deadline((int)$id);
+            } catch (\Throwable $e) {
+                debugging("sync_user_deadline({$id}): " . $e->getMessage(), DEBUG_DEVELOPER);
+            }
+        }
+        return $total;
+    }
+
     public static function is_practice_course(int $courseid): bool {
         static $ids = null;
         if ($ids === null) {

@@ -349,6 +349,8 @@ class enroll_module {
                 groups_add_member($groupId, $userId);
             }
 
+            \local_grupomakro_core\module_grading::sync_user_deadline((int)$existing->id);
+
             $dueDateFormatted = userdate((int)$existing->duedate, get_string('strftimedatefullshort', 'langconfig'));
             return [
                 'status'     => 'warning',
@@ -447,7 +449,9 @@ class enroll_module {
         $enrollment->timemodified = $now;
         $enrollment->usermodified = (int)$USER->id;
 
-        $DB->insert_record('gmk_module_enrollment', $enrollment);
+        $enrollment->id = $DB->insert_record('gmk_module_enrollment', $enrollment);
+        // Activities with their own earlier closing date must honour this student's deadline.
+        \local_grupomakro_core\module_grading::sync_user_deadline((int)$enrollment->id);
 
         // ── 7. Mark the originating invoice request as enrolled ─────────────────
         if ($paidRequest) {
