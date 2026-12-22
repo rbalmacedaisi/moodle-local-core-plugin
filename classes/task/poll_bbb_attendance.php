@@ -138,6 +138,18 @@ class poll_bbb_attendance extends scheduled_task {
             $bbbid     = (int)$rel->bbbid;
             $groupid   = (int)$rel->groupid;
 
+            // Somebody left connected after the class: that time is not attendance.
+            $sess = $DB->get_record('attendance_sessions', ['id' => $sessionid], 'id, sessdate, duration');
+            $firstseen = (int)$DB->get_field_sql(
+                "SELECT MIN(first_seen) FROM {gmk_bbb_presence} WHERE attendancesessionid = :sid", ['sid' => $sessionid]);
+            if ($sess && $firstseen > 0) {
+                $plannedend = \local_grupomakro_core\local\bbb_session_window::planned_end(
+                    (int)$sess->sessdate, (int)$sess->duration, $firstseen);
+                if (\local_grupomakro_core\local\bbb_session_window::is_overdue($plannedend, $now)) {
+                    continue;
+                }
+            }
+
             if (!isset($groupmemberscache[$groupid])) {
                 $groupmemberscache[$groupid] = $groupid > 0
                     ? array_flip(array_keys($DB->get_records('groups_members', ['groupid' => $groupid], '', 'userid')))

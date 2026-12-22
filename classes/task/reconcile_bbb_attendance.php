@@ -18,7 +18,7 @@
  * Scheduled task: reconciles BBB presence into attendance once a virtual session ends.
  *
  * For each session whose last presence sample is older than the grace window (meeting
- * ended), computes ratio = present_seconds / effective_meeting_duration and marks each
+ * ended), or whose room is still open long after the class (see bbb_session_window), computes ratio = present_seconds / effective_meeting_duration and marks each
  * student in tiers (>=70% Present, >=40% Late, else Absent). Respects manual marks and is
  * idempotent (reconciled flag). Students never seen in BBB are left untouched for the teacher.
  *
@@ -29,6 +29,7 @@
 namespace local_grupomakro_core\task;
 
 use core\task\scheduled_task;
+use local_grupomakro_core\local\bbb_session_window;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -69,26 +70,44 @@ class reconcile_bbb_attendance extends scheduled_task {
             $lateratio = max(0.0, $presentratio - 0.10);
         }
 
-        // Sessions ready to reconcile: unreconciled rows whose last sample is past the grace window.
+        // Sessions ready to reconcile: the room is empty (last sample past the grace window),
+        // or it is still open long after the class ended because somebody never disconnected.
         $sessions = $DB->get_records_sql(
-            "SELECT attendancesessionid,
-                    MIN(first_seen) AS minfirst,
-                    MAX(last_seen)  AS maxlast
-               FROM {gmk_bbb_presence}
-              WHERE reconciled = 0
-           GROUP BY attendancesessionid
-             HAVING MAX(last_seen) < :cutoff",
-            ['cutoff' => $now - self::ENDED_GRACE_SECONDS]
+            "SELECT p.attendancesessionid,
+                    MIN(p.first_seen) AS minfirst,
+                    MAX(p.last_seen)  AS maxlast,
+                    MAX(CASE WHEN p.ismoderator = 1 THEN p.last_seen ELSE 0 END) AS modlast,
+                    MAX(s.sessdate) AS sessdate,
+                    MAX(s.duration) AS duration
+               FROM {gmk_bbb_presence} p
+          LEFT JOIN {attendance_sessions} s ON s.id = p.attendancesessionid
+              WHERE p.reconciled = 0
+           GROUP BY p.attendancesessionid"
         );
+        $sessions = array_filter($sessions, function ($s) use ($now) {
+            if ((int)$s->maxlast < $now - self::ENDED_GRACE_SECONDS) {
+                return true;
+            }
+            if ((int)$s->sessdate <= 0) {
+                return false;
+            }
+            $plannedend = bbb_session_window::planned_end((int)$s->sessdate, (int)$s->duration, (int)$s->minfirst);
+            return bbb_session_window::is_overdue($plannedend, $now);
+        });
         if (empty($sessions)) {
             return;
         }
 
         foreach ($sessions as $s) {
             $sessionid = (int)$s->attendancesessionid;
-            $duration  = (int)$s->maxlast - (int)$s->minfirst;
+            $end = (int)$s->maxlast;
+            if ((int)$s->sessdate > 0) {
+                $plannedend = bbb_session_window::planned_end((int)$s->sessdate, (int)$s->duration, (int)$s->minfirst);
+                $end = bbb_session_window::effective_end($end, (int)$s->modlast, $plannedend);
+            }
+            $duration  = $end - (int)$s->minfirst;
             try {
-                $this->reconcile_session($sessionid, $duration, $presentratio, $lateratio, $now);
+                $this->reconcile_session($sessionid, $duration, $end, $presentratio, $lateratio, $now);
             } catch (\Throwable $e) {
                 mtrace("reconcile_bbb_attendance: session $sessionid failed: " . $e->getMessage());
             }
@@ -98,7 +117,7 @@ class reconcile_bbb_attendance extends scheduled_task {
     /**
      * Reconcile a single attendance session from accumulated presence.
      */
-    protected function reconcile_session(int $sessionid, int $duration, float $presentratio, float $lateratio, int $now): void {
+    protected function reconcile_session(int $sessionid, int $duration, int $end, float $presentratio, float $lateratio, int $now): void {
         global $DB;
 
         $session = $DB->get_record('attendance_sessions', ['id' => $sessionid], 'id, attendanceid, groupid');
@@ -134,7 +153,8 @@ class reconcile_bbb_attendance extends scheduled_task {
                     continue; // Only students of this class group.
                 }
 
-                $ratio = $duration > 0 ? min(1.0, (int)$row->present_seconds / $duration) : 0.0;
+                $credited = bbb_session_window::credited_seconds((int)$row->present_seconds, (int)$row->first_seen, $end);
+                $ratio = $duration > 0 ? min(1.0, $credited / $duration) : 0.0;
                 if ($ratio >= $presentratio) {
                     $statusid = $statuses['present'];
                 } else if ($ratio >= $lateratio) {
@@ -147,7 +167,7 @@ class reconcile_bbb_attendance extends scheduled_task {
                 }
 
                 $remarks = 'auto ' . round($presentratio * 100) . '%: '
-                    . round((int)$row->present_seconds / 60) . 'min/'
+                    . round($credited / 60) . 'min/'
                     . round($duration / 60) . 'min (' . round($ratio * 100) . '%)';
 
                 $existing = $DB->get_record('attendance_log',

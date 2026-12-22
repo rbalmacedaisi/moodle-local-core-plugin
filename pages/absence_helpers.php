@@ -275,7 +275,16 @@ function absd_get_class_past_session_ids(stdClass $class, int $nowts): array {
 }
 
 /**
- * Resolve past attendance session ids for a class (robust mode).
+ * Seconds after a session ends before it counts for absences. A session still
+ * in progress must never count: a student who has not marked yet would get an
+ * absence in the middle of class (the BBB reconcile marks virtual students
+ * ~10 min after the meeting ends and mod_attendance's automark runs later).
+ */
+const ABSD_SESSION_SETTLE_SECONDS = 3600;
+
+/**
+ * Resolve past attendance session ids for a class (robust mode): sessions that
+ * ended at least ABSD_SESSION_SETTLE_SECONDS before $nowts.
  *
  * @param stdClass $class
  * @param int $nowts
@@ -285,6 +294,8 @@ function absd_get_class_past_session_ids_all(stdClass $class, int $nowts): array
     global $DB;
 
     $window = absd_get_class_session_window($class, $nowts);
+    // Compare session END + settle time against "now" (was: session START).
+    $nowts = $nowts - ABSD_SESSION_SETTLE_SECONDS;
     $attendanceid = absd_resolve_class_attendanceid($class);
     $sessionids = [];
 
@@ -297,7 +308,7 @@ function absd_get_class_past_session_ids_all(stdClass $class, int $nowts): array
                 AND COALESCE(s.is_revalida, 0) = 0
                 AND s.sessdate >= :start
                 AND s.sessdate <= :end
-                AND s.sessdate < :nowts
+                AND s.sessdate + s.duration < :nowts
            ORDER BY s.sessdate ASC",
             [
                 'attid'   => $attendanceid,
@@ -324,7 +335,7 @@ function absd_get_class_past_session_ids_all(stdClass $class, int $nowts): array
                FROM {attendance_sessions} s
               WHERE s.id $sessinsql
                 AND COALESCE(s.is_revalida, 0) = 0
-                AND s.sessdate < :nowts
+                AND s.sessdate + s.duration < :nowts
            ORDER BY s.sessdate ASC",
             array_merge($sessparams, ['nowts' => $nowts])
         );
@@ -345,7 +356,7 @@ function absd_get_class_past_session_ids_all(stdClass $class, int $nowts): array
                 AND COALESCE(s.is_revalida, 0) = 0
                 AND s.sessdate >= :start
                 AND s.sessdate <= :end
-                AND s.sessdate < :nowts
+                AND s.sessdate + s.duration < :nowts
            ORDER BY s.sessdate ASC",
             [
                 'attid'   => $attendanceid,
