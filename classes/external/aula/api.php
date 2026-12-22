@@ -98,12 +98,14 @@ class api extends external_api {
         return new external_function_parameters([
             'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
             'cmid' => new external_value(PARAM_INT, 'course module'),
-        ] + self::comunes());
+        ] + self::comunes() + [
+            'vista' => new external_value(PARAM_INT, '1 = registra que el alumno la vio; 0 = solo leer (modo consulta de la v332)', VALUE_DEFAULT, 1),
+        ]);
     }
 
-    public static function contenido_detalle($classid, $cmid, $actorid = 0, $rol = ''): array {
-        return self::correr('contenido_detalle', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
-            return contenido::detalle($a, $p["classid"], $p["cmid"]);
+    public static function contenido_detalle($classid, $cmid, $actorid = 0, $rol = '', $vista = 1): array {
+        return self::correr('contenido_detalle', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol, 'vista' => $vista], function(actor $a, array $p) {
+            return contenido::detalle($a, $p["classid"], $p["cmid"], !empty($p["vista"]));
         });
     }
 
