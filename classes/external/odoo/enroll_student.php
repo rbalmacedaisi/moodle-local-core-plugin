@@ -322,7 +322,8 @@ class enroll_student extends external_api {
      * suspendido a activo. Ningún otro estado cambia, no se crean filas ni se tocan matrículas, cursos o la cuenta.
      */
     private static function reactivate($product_name, $username) {
-        global $DB;
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/grupomakro_core/pages/absence_helpers.php');
 
         $user = $DB->get_record('user', ['username' => \core_text::strtolower($username), 'deleted' => 0]);
         if (!$user) {
@@ -347,6 +348,17 @@ class enroll_student extends external_api {
                 'status' => 'warning',
                 'message' => $own ? "Sin cambios: la inscripción está en '{$own->status}'" : 'Sin cambios: no está inscrito en este plan',
                 'learning_user_id' => $own ? (int)$own->id : 0,
+                'plan_id' => (int)$plan->id,
+            ];
+        }
+
+        // Inactivo por inasistencia: volver a tener contrato no levanta esa restriccion. La levanta la revision diaria
+        // de ausencias cuando el alumno tiene otra vez una clase en curso sin bloqueo (absd_lift_absence_restriction_if_due).
+        if (absd_is_absence_restricted((int)$user->id)) {
+            return [
+                'status' => 'warning',
+                'message' => 'Sin cambios: el alumno está inactivo por inasistencia; vuelve a activo cuando tenga una clase en curso sin bloqueo',
+                'learning_user_id' => (int)$own->id,
                 'plan_id' => (int)$plan->id,
             ];
         }
