@@ -102,6 +102,81 @@ class demand_engine {
     }
 
     /**
+     * Ultimo periodo dictado antes del que se planifica: el de mayor franja con alguna clase aprobada.
+     *
+     * @return array|null [id del periodo, indice de franja], o null si no hay ninguno
+     */
+    protected function last_taught() {
+        global $DB;
+        $target = academic_progress::slot_index($this->period->name);
+        if ($target === null) {
+            return null;
+        }
+        $last = null;
+        foreach ($DB->get_records_sql("SELECT p.id, p.name FROM {gmk_academic_periods} p
+                WHERE EXISTS (SELECT 1 FROM {gmk_class} c WHERE c.periodid = p.id AND c.approved = 1)") as $p) {
+            $slot = academic_progress::slot_index($p->name);
+            if ($slot !== null && $slot < $target && ($last === null || $slot > $last[1])) {
+                $last = [(int)$p->id, $slot];
+            }
+        }
+        return $last;
+    }
+
+    /**
+     * Estudiantes realmente activos para planificar. Entra quien cumple al menos una:
+     *  1. lo cuenta la ficha «Estudiantes Activos» (local_grupomakro_active_universe_clause);
+     *  2. estuvo en una clase aprobada, no transversal, del ultimo periodo dictado, abierta o ya cerrada, y no tiene
+     *     ningun plan en un estado distinto de activo (la ficha solo mira clases abiertas: al cerrar el bimestre
+     *     quedaria vacia);
+     *  3. su periodo de ingreso es posterior al ultimo periodo dictado: aun no tiene clases;
+     *  4. ya esta cargado en una clase (o en su cola) del periodo que se planifica: un periodo publicado sigue
+     *     mostrando a sus alumnos.
+     *
+     * @param \stdClass[] $rows filas de estudiantes con userid e ingreso
+     * @return array userid => true
+     */
+    protected function really_active_userids(array $rows) {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+
+        list($clause, $params) = local_grupomakro_active_universe_clause();
+        $ids = array_fill_keys(array_map('intval', $DB->get_fieldset_sql("SELECT u.id FROM {user} u WHERE $clause", $params)), true);
+        foreach ($DB->get_fieldset_sql(
+            "SELECT cp.userid FROM {gmk_course_progre} cp JOIN {gmk_class} c ON c.id = cp.classid WHERE c.periodid = :p1
+              UNION
+             SELECT q.userid FROM {gmk_class_queue} q JOIN {gmk_class} c ON c.id = q.classid WHERE c.periodid = :p2 AND c.closed = 0",
+            ['p1' => (int)$this->period->id, 'p2' => (int)$this->period->id]) as $uid) {
+            $ids[(int)$uid] = true;
+        }
+
+        $last = $this->last_taught();
+        if ($last === null) {
+            return $ids;
+        }
+        $tcfid = (int)($DB->get_field('customfield_field', 'id', ['shortname' => 'tc']) ?: 0);
+        foreach ($DB->get_fieldset_sql(
+            "SELECT DISTINCT cp.userid
+               FROM {gmk_course_progre} cp
+               JOIN {gmk_class} c ON c.id = cp.classid AND c.periodid = :periodid AND c.approved = 1
+              WHERE NOT EXISTS (SELECT 1 FROM {customfield_data} tc
+                                 WHERE tc.instanceid = c.corecourseid AND tc.fieldid = :tcfid AND tc.value = '1')
+                AND NOT EXISTS (SELECT 1 FROM {local_learning_users} o
+                                 WHERE o.userid = cp.userid AND o.userrolename = 'student'
+                                   AND COALESCE(o.status, 'activo') <> 'activo')",
+            ['periodid' => $last[0], 'tcfid' => $tcfid]) as $uid) {
+            $ids[(int)$uid] = true;
+        }
+        foreach ($rows as $r) {
+            $slot = academic_progress::slot_index($r->ingreso);
+            if ($slot !== null && $slot > $last[1]) {
+                $ids[(int)$r->userid] = true;
+            }
+        }
+        return $ids;
+    }
+
+    /**
      * Calcula la demanda.
      *
      * @return array period, students, cohorts, demand, totals, issues (o error)
@@ -200,6 +275,17 @@ class demand_engine {
               WHERE llu.userrolename = 'student' AND llu.status = 'activo'
                 AND llu.learningplanid $exsql $plansql
            ORDER BY llu.learningplanid, u.lastname, u.firstname", array_merge($exparams, $planparams));
+
+        // 3.1 Solo estudiantes realmente activos: los mismos de la ficha «Estudiantes Activos» del panel academico, mas
+        // quien estuvo en clases del ultimo periodo dictado y los ingresos posteriores a el. El resto va en 'not_active'.
+        $really = $this->really_active_userids($rows);
+        $notactive = [];
+        foreach ($rows as $k => $r) {
+            if (!isset($really[(int)$r->userid])) {
+                $notactive[] = [(int)$r->userid, (int)$r->learningplanid];
+                unset($rows[$k]);
+            }
+        }
 
         // 4. Historial academico (una pasada por tabla).
         $userids = [];
@@ -597,6 +683,7 @@ class demand_engine {
             'demand' => array_values($demand),
             'totals' => $totals,
             'issues' => $issues,
+            'not_active' => $notactive,
             'computed_at' => time(),
         ];
     }
