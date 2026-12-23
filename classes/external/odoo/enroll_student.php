@@ -24,11 +24,12 @@ class enroll_student extends external_api {
                 'username'     => new external_value(PARAM_RAW, 'The username of the student', VALUE_REQUIRED),
                 'role_id'      => new external_value(PARAM_INT, 'The Role ID (default to student)', VALUE_DEFAULT, 5),
                 'period_name'  => new external_value(PARAM_TEXT, 'The name of the enrollment period (optional)', VALUE_DEFAULT, ''),
+                'student_status' => new external_value(PARAM_TEXT, 'Status of the new learning plan rows: activo (default) or suspendido', VALUE_DEFAULT, 'activo'),
             )
         );
     }
 
-    public static function execute($product_name, $username, $role_id = 5, $period_name = '') {
+    public static function execute($product_name, $username, $role_id = 5, $period_name = '', $student_status = 'activo') {
         global $DB, $CFG;
 
         // Defence-in-depth: Odoo integration WS. See unenroll_student.php
@@ -66,8 +67,13 @@ class enroll_student extends external_api {
                 'product_name' => $product_name,
                 'username'     => $username,
                 'role_id'      => $role_id,
-                'period_name'  => $period_name
+                'period_name'  => $period_name,
+                'student_status' => $student_status
             ));
+            // Se valida antes de escribir nada.
+            if (!in_array($params['student_status'], ['activo', 'suspendido'], true)) {
+                throw new \invalid_parameter_exception('student_status debe ser activo o suspendido');
+            }
         } catch (\Throwable $e) {
             file_put_contents($logfile, $logmsg . " - VALIDATION ERROR: " . $e->getMessage() . "\n", FILE_APPEND);
             throw $e;
@@ -203,6 +209,9 @@ class enroll_student extends external_api {
             file_put_contents($logfile, $logmsg . " - INFO: Handled default first period with ID $current_period_id\n", FILE_APPEND);
         }
 
+        // Filas que el alumno ya tenia: el estado pedido solo se aplica a las que cree esta alta.
+        $previous_ids = $DB->get_fieldset_select('local_learning_users', 'id', 'userid = ?', [$user->id]);
+
         // 4. Enroll User using sc_learningplans logic
         // This ensures all event triggers (progress creation, etc.) happen correctly.
         try {
@@ -216,6 +225,16 @@ class enroll_student extends external_api {
                 '' // Group name (optional)
             );
             
+            // 4.1 Alta de un alumno con contrato suspendido: conserva el portal, pero su inscripcion no debe contar como
+            // activa (planificacion academica). Incluye las filas de planes dependientes (p. ej. TPC) creadas por esta alta.
+            if ($params['student_status'] === 'suspendido') {
+                $all_ids = $DB->get_fieldset_select('local_learning_users', 'id', 'userid = ?', [$user->id]);
+                foreach (array_diff($all_ids, $previous_ids) as $new_id) {
+                    $DB->set_field('local_learning_users', 'status', 'suspendido', ['id' => $new_id]);
+                }
+                file_put_contents($logfile, $logmsg . " - INFO: New learning plan rows created as suspendido\n", FILE_APPEND);
+            }
+
             // 5. Explicitly initialize the progress grid via the new progress_manager architecture
             if (class_exists('local_grupomakro_progress_manager')) {
                 \local_grupomakro_progress_manager::create_learningplan_user_progress($user->id, $plan->id, $params['role_id']);
