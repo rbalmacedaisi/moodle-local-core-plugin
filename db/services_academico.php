@@ -18,4 +18,6 @@ return [
     // Inscripción anticipada (Ramiro, 17-dic-2026): preinscripción con prioridad sobre la asignación de Planificación.
     'local_grupomakro_academico_preinscribir' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\preinscribir', 'type' => 'write', 'description' => 'Inscripción anticipada: preinscribe en una clase sin aprobar y reemplaza la asignación automática de la materia'],
     'local_grupomakro_academico_quitar_preinscripcion' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\quitar_preinscripcion', 'type' => 'write', 'description' => 'Inscripción anticipada: quita la preinscripción (y con todo, la asignación) en una clase sin aprobar'],
+    // Practica profesional <-> Planificacion (Ramiro, 23-dic-2026).
+    'local_grupomakro_academico_cerrar_practica' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\cerrar_practica', 'type' => 'write', 'description' => 'Al cerrar la practica en la v332 completa el modulo de practica y deja la nota en gmk_course_progre'],
 ];

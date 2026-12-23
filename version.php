@@ -287,3 +287,4 @@ $plugin->version   = 20261210223;         // A295 (S335): las relaciones del cur
 $plugin->version   = 20261210224;         // Inscripcion anticipada (17-dic, provisional: H0 asigna el numero al unir): WS academico_preinscribir y academico_quitar_preinscripcion (clase sin aprobar: preinscripcion con prioridad sobre la cola de Planificacion; lleno es lleno).
 $plugin->version   = 20261210225;         // H6 A322 (18-dic): WS local_grupomakro_academico_cursos_estado (suspende o reactiva las inscripciones de alumno de un usuario, sin asignar roles ni desmatricular). Une h6/cursos-estado 2c8da9c1.
 $plugin->version   = 20261210226;         // H6 R62: delete_class borra tambien gmk_academico_acta/_grupo/_clase de la clase (antes quedaban huerfanas).
+$plugin->version   = 20261210227;         // Practica profesional (23-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_academico_cerrar_practica (cierra el modulo de practica desde la v332). Sin tablas.
