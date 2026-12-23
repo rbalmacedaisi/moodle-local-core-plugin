@@ -24,7 +24,7 @@ class enroll_student extends external_api {
                 'username'     => new external_value(PARAM_RAW, 'The username of the student', VALUE_REQUIRED),
                 'role_id'      => new external_value(PARAM_INT, 'The Role ID (default to student)', VALUE_DEFAULT, 5),
                 'period_name'  => new external_value(PARAM_TEXT, 'The name of the enrollment period (optional)', VALUE_DEFAULT, ''),
-                'student_status' => new external_value(PARAM_TEXT, 'Status of the new learning plan rows: activo (default) or suspendido', VALUE_DEFAULT, 'activo'),
+                'student_status' => new external_value(PARAM_TEXT, 'activo (default) or suspendido: status of the new learning plan rows. reactivar: only flips existing suspendido rows of this plan to activo', VALUE_DEFAULT, 'activo'),
             )
         );
     }
@@ -71,12 +71,18 @@ class enroll_student extends external_api {
                 'student_status' => $student_status
             ));
             // Se valida antes de escribir nada.
-            if (!in_array($params['student_status'], ['activo', 'suspendido'], true)) {
-                throw new \invalid_parameter_exception('student_status debe ser activo o suspendido');
+            if (!in_array($params['student_status'], ['activo', 'suspendido', 'reactivar'], true)) {
+                throw new \invalid_parameter_exception('student_status debe ser activo, suspendido o reactivar');
             }
         } catch (\Throwable $e) {
             file_put_contents($logfile, $logmsg . " - VALIDATION ERROR: " . $e->getMessage() . "\n", FILE_APPEND);
             throw $e;
+        }
+
+        if ($params['student_status'] === 'reactivar') {
+            $result = self::reactivate($params['product_name'], $params['username']);
+            file_put_contents($logfile, $logmsg . " - REACTIVAR: " . $result['message'] . "\n", FILE_APPEND);
+            return $result;
         }
 
         $lookupUsername = \core_text::strtolower($params['username']);
@@ -309,6 +315,58 @@ class enroll_student extends external_api {
                 'plan_id' => 0
             ];
         }
+    }
+
+    /**
+     * El alumno suspendido volvió: sus filas de ESTE plan y de sus planes dependientes (p. ej. TPC) pasan de
+     * suspendido a activo. Ningún otro estado cambia, no se crean filas ni se tocan matrículas, cursos o la cuenta.
+     */
+    private static function reactivate($product_name, $username) {
+        global $DB;
+
+        $user = $DB->get_record('user', ['username' => \core_text::strtolower($username), 'deleted' => 0]);
+        if (!$user) {
+            throw new moodle_exception('invaliduser', 'error', '', $username);
+        }
+        $plan = $DB->get_record('local_learning_plans', ['name' => $product_name]);
+        if (!$plan) {
+            throw new moodle_exception('invalidlearningplan', 'local_grupomakro_core', '', $product_name);
+        }
+
+        $planids = [(int)$plan->id];
+        for ($i = 0; $i < count($planids); $i++) {
+            $deps = $DB->get_fieldset_select('local_learningplan_deps', 'dependentplanid', 'learningplanid = ?', [$planids[$i]]);
+            $planids = array_values(array_unique(array_merge($planids, array_map('intval', $deps))));
+        }
+
+        $rows = $DB->get_records('local_learning_users', ['userid' => $user->id, 'learningplanid' => $plan->id], 'id');
+        $own = reset($rows);
+        // Los dependientes solo vuelven junto con su carrera: si ella no estaba suspendida, no se toca nada.
+        if (!$own || $own->status !== 'suspendido') {
+            return [
+                'status' => 'warning',
+                'message' => $own ? "Sin cambios: la inscripción está en '{$own->status}'" : 'Sin cambios: no está inscrito en este plan',
+                'learning_user_id' => $own ? (int)$own->id : 0,
+                'plan_id' => (int)$plan->id,
+            ];
+        }
+
+        [$insql, $inparams] = $DB->get_in_or_equal($planids);
+        $select = "userid = ? AND userrolename = 'student' AND status = 'suspendido' AND learningplanid $insql";
+        $ids = $DB->get_fieldset_select('local_learning_users', 'id', $select, array_merge([$user->id], $inparams));
+        $transaction = $DB->start_delegated_transaction();
+        foreach ($ids as $id) {
+            $DB->update_record('local_learning_users', (object)['id' => $id, 'status' => 'activo', 'timemodified' => time()]);
+        }
+        $transaction->allow_commit();
+
+        return [
+            'status' => 'success',
+            'message' => count($ids) . ' inscripción(es) de suspendido a activo'
+                . ($user->suspended ? '; ojo: la cuenta de Moodle sigue suspendida' : ''),
+            'learning_user_id' => (int)$own->id,
+            'plan_id' => (int)$plan->id,
+        ];
     }
 
     public static function execute_returns() {
