@@ -77,6 +77,61 @@ class demand_engine {
         $this->horizon = max(0, min(24, (int)$horizon));
     }
 
+    /**
+     * Periodo que se planifica por defecto: el primero activo que todavia no empieza (o el ultimo activo). 0 si no hay.
+     */
+    public static function default_periodid() {
+        global $DB;
+        $last = 0;
+        foreach ($DB->get_records_sql(
+            "SELECT p.id, p.startdate, c.block1start
+               FROM {gmk_academic_periods} p
+          LEFT JOIN {gmk_academic_calendar} c ON c.academicperiodid = p.id
+              WHERE p.status = 1
+           ORDER BY p.startdate ASC") as $p) {
+            $last = (int)$p->id;
+            if ((!empty($p->block1start) ? (int)$p->block1start : (int)$p->startdate) > time()) {
+                break;
+            }
+        }
+        return $last;
+    }
+
+    /**
+     * Los estudiantes de la proyeccion del periodo por defecto, para que otras pantallas cuenten a las mismas personas.
+     *
+     * @return array|null [userid => [planid => true]], o null si no hay periodo que planificar
+     */
+    public static function planned_students() {
+        $pid = self::default_periodid();
+        $res = $pid ? (new self($pid))->compute() : ['error' => 'sin periodo'];
+        if (!empty($res['error'])) {
+            return null;
+        }
+        $out = [];
+        foreach ($res['students'] as $s) {
+            $out[(int)$s['userid']][(int)$s['planid']] = true;
+        }
+        return $out;
+    }
+
+    /**
+     * Si una inscripcion activa cuenta como estudiante activo: la misma persona y carrera que proyecta el motor. En los
+     * planes que el motor no proyecta (complementarios como TPC) cuenta si la persona esta proyectada en alguna carrera.
+     *
+     * @param array|null $planned resultado de planned_students(); null = no hay proyeccion, vale el estado de la inscripcion
+     */
+    public static function counts_as_active($planned, $userid, $planid, $status) {
+        if ((string)$status !== 'activo') {
+            return false;
+        }
+        if ($planned === null) {
+            return true;
+        }
+        return in_array((int)$planid, academic_progress::EXCLUDED_PLANS, true)
+            ? isset($planned[(int)$userid]) : isset($planned[(int)$userid][(int)$planid]);
+    }
+
     /** Carga minima razonable por bloque (configurable). */
     public static function min_load() {
         $v = (int)get_config('local_grupomakro_core', 'planning_min_load');
@@ -128,13 +183,13 @@ class demand_engine {
      *  1. lo cuenta la ficha «Estudiantes Activos» (local_grupomakro_active_universe_clause);
      *  2. estuvo en una clase aprobada, no transversal, del ultimo periodo dictado, abierta o ya cerrada, y no tiene
      *     ningun plan en un estado distinto de activo (la ficha solo mira clases abiertas: al cerrar el bimestre
-     *     quedaria vacia);
+     *     quedaria vacia); compute() deja fuera la carrera que ya termino (nada pendiente en su plan);
      *  3. su periodo de ingreso es posterior al ultimo periodo dictado: aun no tiene clases;
      *  4. ya esta cargado en una clase (o en su cola) del periodo que se planifica: un periodo publicado sigue
      *     mostrando a sus alumnos.
      *
      * @param \stdClass[] $rows filas de estudiantes con userid e ingreso
-     * @return array userid => true
+     * @return array userid => true, o 'clase' si solo entra por la regla 2
      */
     protected function really_active_userids(array $rows) {
         global $CFG, $DB;
@@ -165,7 +220,7 @@ class demand_engine {
                                  WHERE o.userid = cp.userid AND o.userrolename = 'student'
                                    AND COALESCE(o.status, 'activo') <> 'activo')",
             ['periodid' => $last[0], 'tcfid' => $tcfid]) as $uid) {
-            $ids[(int)$uid] = true;
+            $ids[(int)$uid] = $ids[(int)$uid] ?? 'clase';
         }
         foreach ($rows as $r) {
             $slot = academic_progress::slot_index($r->ingreso);
@@ -534,6 +589,13 @@ class demand_engine {
                 }
             }
             $finishing = $pending > 0 && $beyond === 0 && $nowcount <= max($normal, 4);
+
+            // Solo entra por sus clases del ultimo periodo dictado y ya aprobo todo su plan: no hay nada que planificarle,
+            // ni en este periodo ni en los siguientes. Quien tiene algo por repetir o por cursar despues se queda.
+            if ($pending === 0 && !$subjects && $really[$uid] === 'clase') {
+                $notactive[] = [$uid, $pid];
+                continue;
+            }
 
             $cohortkey = $pid . '|' . trim((string)$r->ingreso) . '|' . $jornada;
             $students[$key] = [

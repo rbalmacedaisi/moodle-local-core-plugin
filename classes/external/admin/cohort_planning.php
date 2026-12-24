@@ -69,8 +69,7 @@ class cohort_planning extends external_api {
           LEFT JOIN {gmk_academic_calendar} c ON c.academicperiodid = p.id
            ORDER BY p.startdate ASC");
         $now = time();
-        $default = 0;
-        $active = [];
+        $default = demand_engine::default_periodid();
         foreach ($rows as $r) {
             $cfg = json_decode((string)$r->configsettings, true);
             $planned = is_array($cfg) && (!empty($cfg['auto_proposal']) || !empty($cfg['board_published']));
@@ -81,15 +80,6 @@ class cohort_planning extends external_api {
             $periods[] = ['id' => (int)$r->id, 'name' => $r->name, 'start' => $start, 'enddate' => (int)$r->enddate,
                 'has_calendar' => !empty($r->block1start), 'active' => (int)$r->status === 1, 'planned' => $planned,
                 'state' => $start > $now ? 'por_empezar' : ((int)$r->enddate >= $now ? 'en_curso' : 'terminado')];
-            if ((int)$r->status === 1) {
-                $active[] = (int)$r->id;
-                if (!$default && $start > $now) {
-                    $default = (int)$r->id;
-                }
-            }
-        }
-        if (!$default && $active) {
-            $default = end($active);
         }
         $pid = $params['periodid'] ?: $default;
         $plans = $params['planids'] !== '' ? array_map('intval', explode(',', $params['planids'])) : [];

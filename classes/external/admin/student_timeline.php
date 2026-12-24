@@ -14,6 +14,7 @@ use external_value;
 use external_single_structure;
 use external_multiple_structure;
 use local_sc_learningplans\local\credit_resolver;
+use local_grupomakro_core\local\planning\demand_engine;
 
 class student_timeline extends external_api {
 
@@ -37,16 +38,6 @@ class student_timeline extends external_api {
         $sql = "SELECT lp.id, lp.name, lp.shortname,
                        COALESCE(lp.coursecount, 0) as coursecount,
                        COALESCE(lp.periodcount, 0) as periodcount,
-                       COUNT(CASE
-                           WHEN lu.status = 'activo'
-                            AND NOT EXISTS (
-                                SELECT 1 FROM {role_assignments} ra
-                                JOIN {role} r ON r.id = ra.roleid
-                                WHERE ra.userid = lu.userid
-                                  AND r.shortname IN ('teacher','editingteacher','scteachrole')
-                            )
-                           THEN 1
-                       END) as active_count,
                        COUNT(DISTINCT CASE
                            WHEN NOT EXISTS (
                                SELECT 1 FROM {role_assignments} ra2
@@ -62,6 +53,25 @@ class student_timeline extends external_api {
                 ORDER BY lp.name ASC";
 
         $records = $DB->get_records_sql($sql);
+
+        // Activos: las mismas personas que la proyeccion del proximo periodo (demand_engine), no toda inscripcion «activo».
+        $planned = demand_engine::planned_students();
+        $active = [];
+        foreach ($DB->get_records_sql(
+            "SELECT lu.id, lu.userid, lu.learningplanid, lu.status
+               FROM {local_learning_users} lu
+              WHERE lu.status = 'activo' AND lu.userrolename = 'student'
+                AND NOT EXISTS (
+                    SELECT 1 FROM {role_assignments} ra
+                    JOIN {role} r ON r.id = ra.roleid
+                    WHERE ra.userid = lu.userid
+                      AND r.shortname IN ('teacher','editingteacher','scteachrole')
+                )") as $lu) {
+            if (demand_engine::counts_as_active($planned, $lu->userid, $lu->learningplanid, $lu->status)) {
+                $active[(int)$lu->learningplanid][(int)$lu->userid] = true;
+            }
+        }
+
         $careers = [];
         foreach ($records as $r) {
             $careers[] = [
@@ -70,7 +80,7 @@ class student_timeline extends external_api {
                 'shortname'     => $r->shortname ?? '',
                 'coursecount'   => (int)$r->coursecount,
                 'periodcount'   => (int)$r->periodcount,
-                'active_count'  => (int)$r->active_count,
+                'active_count'  => count($active[(int)$r->id] ?? []),
                 'total_enrolled'=> (int)$r->total_enrolled,
             ];
         }
@@ -211,6 +221,8 @@ class student_timeline extends external_api {
                            AND uid.data IS NOT NULL AND uid.data != ''";
         $student_rows = $DB->get_records_sql($sql_students, ['lp_id' => $learningplanid]);
 
+        $planned = demand_engine::planned_students(); // los mismos activos que la proyeccion
+
         // Group students by intake_period
         $students_by_period = [];
         foreach ($student_rows as $s) {
@@ -240,7 +252,7 @@ class student_timeline extends external_api {
             $sublevel_counts = [];
 
             foreach ($students as $s) {
-                $is_active = ($s->status === 'activo');
+                $is_active = demand_engine::counts_as_active($planned, $s->userid, $learningplanid, $s->status);
                 if ($is_active) {
                     $lxp_active++;
                 }
@@ -437,8 +449,13 @@ class student_timeline extends external_api {
             'subperiodid' => $subperiodid,
         ]);
 
+        $planned = $students ? demand_engine::planned_students() : null;
         $result = [];
         foreach ($students as $s) {
+            // Inscripcion activa que la proyeccion no cuenta: se distingue para que «activos» sume lo mismo que la cohorte.
+            if ($s->status === 'activo' && !demand_engine::counts_as_active($planned, $s->userid, $learningplanid, $s->status)) {
+                $s->status = 'sin planificar';
+            }
             $result[] = [
                 'userid' => (int)$s->userid,
                 'username' => $s->username ?? '',
