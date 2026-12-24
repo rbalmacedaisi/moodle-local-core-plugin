@@ -24,7 +24,7 @@ class enroll_student extends external_api {
                 'username'     => new external_value(PARAM_RAW, 'The username of the student', VALUE_REQUIRED),
                 'role_id'      => new external_value(PARAM_INT, 'The Role ID (default to student)', VALUE_DEFAULT, 5),
                 'period_name'  => new external_value(PARAM_TEXT, 'The name of the enrollment period (optional)', VALUE_DEFAULT, ''),
-                'student_status' => new external_value(PARAM_TEXT, 'activo (default) or suspendido: status of the new learning plan rows. reactivar: only flips existing suspendido rows of this plan to activo', VALUE_DEFAULT, 'activo'),
+                'student_status' => new external_value(PARAM_TEXT, 'activo (default) or suspendido: status of the new learning plan rows. reactivar / suspender: only flips the existing row of this plan (and its dependent plans) suspendido to activo / activo to suspendido', VALUE_DEFAULT, 'activo'),
             )
         );
     }
@@ -71,16 +71,16 @@ class enroll_student extends external_api {
                 'student_status' => $student_status
             ));
             // Se valida antes de escribir nada.
-            if (!in_array($params['student_status'], ['activo', 'suspendido', 'reactivar'], true)) {
-                throw new \invalid_parameter_exception('student_status debe ser activo, suspendido o reactivar');
+            if (!in_array($params['student_status'], ['activo', 'suspendido', 'reactivar', 'suspender'], true)) {
+                throw new \invalid_parameter_exception('student_status debe ser activo, suspendido, reactivar o suspender');
             }
         } catch (\Throwable $e) {
             file_put_contents($logfile, $logmsg . " - VALIDATION ERROR: " . $e->getMessage() . "\n", FILE_APPEND);
             throw $e;
         }
 
-        if ($params['student_status'] === 'reactivar') {
-            $result = self::reactivate($params['product_name'], $params['username']);
+        if (in_array($params['student_status'], ['reactivar', 'suspender'], true)) {
+            $result = self::{$params['student_status'] === 'suspender' ? 'suspend' : 'reactivate'}($params['product_name'], $params['username']);
             file_put_contents($logfile, $logmsg . " - REACTIVAR: " . $result['message'] . "\n", FILE_APPEND);
             return $result;
         }
@@ -334,11 +334,10 @@ class enroll_student extends external_api {
             throw new moodle_exception('invalidlearningplan', 'local_grupomakro_core', '', $product_name);
         }
 
-        $planids = [(int)$plan->id];
-        for ($i = 0; $i < count($planids); $i++) {
-            $deps = $DB->get_fieldset_select('local_learningplan_deps', 'dependentplanid', 'learningplanid = ?', [$planids[$i]]);
-            $planids = array_values(array_unique(array_merge($planids, array_map('intval', $deps))));
-        }
+        $planids = self::with_dependents((int)$plan->id);
+        // El contrato volvió: si además está inactivo por inasistencia, al levantarse esa restricción vuelve también este plan.
+        absd_set_contract_suspended_plans((int)$user->id,
+            array_diff(absd_contract_suspended_plans((int)$user->id), $planids));
 
         $rows = $DB->get_records('local_learning_users', ['userid' => $user->id, 'learningplanid' => $plan->id], 'id');
         $own = reset($rows);
@@ -376,6 +375,77 @@ class enroll_student extends external_api {
             'status' => 'success',
             'message' => count($ids) . ' inscripción(es) de suspendido a activo'
                 . ($user->suspended ? '; ojo: la cuenta de Moodle sigue suspendida' : ''),
+            'learning_user_id' => (int)$own->id,
+            'plan_id' => (int)$plan->id,
+        ];
+    }
+
+    /** @return int[] el plan y sus planes dependientes (p. ej. TPC). */
+    private static function with_dependents($planid) {
+        global $DB;
+        $planids = [(int)$planid];
+        for ($i = 0; $i < count($planids); $i++) {
+            $deps = $DB->get_fieldset_select('local_learningplan_deps', 'dependentplanid', 'learningplanid = ?', [$planids[$i]]);
+            $planids = array_values(array_unique(array_merge($planids, array_map('intval', $deps))));
+        }
+        return $planids;
+    }
+
+    /**
+     * El contrato de esta carrera quedó suspendido en Odoo: su fila, y las de sus planes dependientes que ninguna otra
+     * carrera activa use, pasan de activo a suspendido. No toca la cuenta, el perfil, las matrículas, las clases ni
+     * las notas, ni pisa otros estados (retirado, egresado...).
+     */
+    private static function suspend($product_name, $username) {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/grupomakro_core/pages/absence_helpers.php');
+
+        $user = $DB->get_record('user', ['username' => \core_text::strtolower($username), 'deleted' => 0]);
+        if (!$user) {
+            throw new moodle_exception('invaliduser', 'error', '', $username);
+        }
+        $plan = $DB->get_record('local_learning_plans', ['name' => $product_name]);
+        if (!$plan) {
+            throw new moodle_exception('invalidlearningplan', 'local_grupomakro_core', '', $product_name);
+        }
+
+        $rows = $DB->get_records('local_learning_users', ['userid' => $user->id, 'userrolename' => 'student'], 'id');
+        $active = [];
+        $own = null;
+        foreach ($rows as $row) {
+            if ((int)$row->learningplanid === (int)$plan->id && !$own) {
+                $own = $row;
+            }
+            if ((string)$row->status === '' || $row->status === 'activo') {
+                $active[(int)$row->id] = (int)$row->learningplanid;
+            }
+        }
+        if (!$own || !in_array($own->status, ['', null, 'activo', 'suspendido'], true)) {
+            return [
+                'status' => 'warning',
+                'message' => $own ? "Sin cambios: la inscripción está en '{$own->status}'" : 'Sin cambios: no está inscrito en este plan',
+                'learning_user_id' => $own ? (int)$own->id : 0,
+                'plan_id' => (int)$plan->id,
+            ];
+        }
+
+        $planids = self::with_dependents((int)$plan->id);
+        foreach (array_diff($active, $planids) as $otherplan) {
+            $planids = array_diff($planids, self::with_dependents($otherplan));
+        }
+        $ids = array_keys(array_intersect($active, $planids));
+        $transaction = $DB->start_delegated_transaction();
+        // Marca para que levantar una inasistencia no reactive por error lo que suspendió el contrato.
+        absd_set_contract_suspended_plans((int)$user->id,
+            array_merge(absd_contract_suspended_plans((int)$user->id), $planids));
+        foreach ($ids as $id) {
+            $DB->update_record('local_learning_users', (object)['id' => $id, 'status' => 'suspendido', 'timemodified' => time()]);
+        }
+        $transaction->allow_commit();
+
+        return [
+            'status' => $ids ? 'success' : 'warning',
+            'message' => $ids ? count($ids) . ' inscripción(es) de activo a suspendido' : 'Sin cambios: la inscripción ya estaba suspendida',
             'learning_user_id' => (int)$own->id,
             'plan_id' => (int)$plan->id,
         ];
