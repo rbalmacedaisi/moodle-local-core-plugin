@@ -110,7 +110,8 @@ class planificacion_v332 extends external_api {
         if (!is_array($d)) {
             return self::out(['ok' => false, 'message' => 'Datos inválidos.']);
         }
-        return self::out(\local_grupomakro_core\local\planning\publisher::publish_intensive($d));
+        return self::out(!empty($d['outing']) ? \local_grupomakro_core\local\planning\publisher::publish_outing($d)
+            : \local_grupomakro_core\local\planning\publisher::publish_intensive($d));
     }
     public static function publish_intensive_returns() {
         return self::data_returns();

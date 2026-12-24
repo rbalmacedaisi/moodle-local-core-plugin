@@ -132,11 +132,20 @@ Vue.component('planning-config', {
                     <span v-if="!costs.unscheduled.length" class="tl-plan-empty">Ninguna.</span>
                 </div>
                 <subject-picker :careers="careers" :exclude="costs.unscheduled.map(c => c.courseid)" @add="unschedAdd"></subject-picker>
+                <div class="tl-cfg-sub mt-3">Salidas al mar</div>
+                <div class="tl-cfg-help mb-2">Prácticas que se dictan en salidas con su propia logística. Se proyectan a todos los que les toca, sin mínimo,
+                    en una sola fila y fuera del tablero semanal. Cada salida se programa aparte, con sus fechas, instructor y cupo.</div>
+                <div class="tl-cfg-chips mb-2">
+                    <span v-for="c in costs.outing" :key="c.courseid" class="tl-cfg-chip tl-cfg-chip-on">{{ c.name }}
+                        <button class="tl-proj-unx" @click="costs.outing = costs.outing.filter(x => x.courseid !== c.courseid)">×</button></span>
+                    <span v-if="!costs.outing.length" class="tl-plan-empty">Ninguna.</span>
+                </div>
+                <subject-picker :careers="careers" :exclude="costs.outing.map(c => c.courseid)" @add="outingAdd"></subject-picker>
                 <div class="tl-cfg-help" v-if="costs.long_suggested && costs.long_suggested.length">Sugeridas por el historial:
                     <span v-for="s in costs.long_suggested" :key="s.courseid">{{ s.name }} ({{ s.largas }} largas / {{ s.cortas }} cortas); </span></div>
                 <div class="tl-cfg-footer"><button class="tl-cfg-btn" :disabled="!costsDirty || saving"
                     @click="askSave('costs', { hour_rate: costs.hour_rate, long: costs.long.map(c => c.courseid), fixed: costs.fixed.map(c => c.courseid),
-                        unscheduled: costs.unscheduled.map(c => c.courseid) }, costsDiff())">Guardar costos y duración</button></div>
+                        unscheduled: costs.unscheduled.map(c => c.courseid), outing: costs.outing.map(c => c.courseid) }, costsDiff())">Guardar costos y duración</button></div>
             </div>
 
             <!-- ASIGNATURAS NO OBLIGATORIAS -->
@@ -390,7 +399,7 @@ Vue.component('planning-config', {
             careers: [], iso: { careers: [], subjects: [] }, isoOrig: '', isoPick: { planid: 0, courseid: 0 },
             special: [], allPlans: [], specialPick: 0, specialSaving: false, specialMsg: '', specialErr: false,
             flexAuto: [], flex: { add: [], remove: [] }, flexOrig: '', flexPick: { planid: 0, courseid: 0 },
-            costs: { hour_rate: 18, long: [], fixed: [], unscheduled: [], unscheduled_configured: false, long_configured: false, long_suggested: [], all_courses: [] }, costsOrig: '', longPick: 0, fixedPick: 0,
+            costs: { hour_rate: 18, long: [], fixed: [], unscheduled: [], outing: [], unscheduled_configured: false, long_configured: false, long_suggested: [], all_courses: [] }, costsOrig: '', longPick: 0, fixedPick: 0,
             confirm: { show: false, title: '', changes: [], note: '', danger: false, run: null },
         };
     },
@@ -459,7 +468,7 @@ Vue.component('planning-config', {
                 const iso = d.isolation || { careers: [], subjects: [] };
                 this.iso = { careers: (iso.careers || []).map(Number), subjects: (iso.subjects || []).map(s => ({ planid: Number(s.planid), courseid: Number(s.courseid) })) };
                 this.isoOrig = JSON.stringify(this.isoNorm(this.iso));
-                this.costs = Object.assign({ hour_rate: 18, long: [], fixed: [], unscheduled: [], unscheduled_configured: false, long_configured: false, long_suggested: [], all_courses: [] }, d.costs || {});
+                this.costs = Object.assign({ hour_rate: 18, long: [], fixed: [], unscheduled: [], outing: [], unscheduled_configured: false, long_configured: false, long_suggested: [], all_courses: [] }, d.costs || {});
                 this.costsOrig = this.costsKey();
                 const fl = d.flexible || { auto: [], add: [], remove: [] };
                 this.flexAuto = fl.auto || [];
@@ -581,7 +590,8 @@ Vue.component('planning-config', {
         costsKey() {
             return JSON.stringify({ r: Number(this.costs.hour_rate), l: this.costs.long.map(c => c.courseid).sort((a, b) => a - b),
                 f: (this.costs.fixed || []).map(c => c.courseid).sort((a, b) => a - b),
-                u: (this.costs.unscheduled || []).map(c => c.courseid).sort((a, b) => a - b) });
+                u: (this.costs.unscheduled || []).map(c => c.courseid).sort((a, b) => a - b),
+                m: (this.costs.outing || []).map(c => c.courseid).sort((a, b) => a - b) });
         },
         addFixed() {
             const c = (this.costs.all_courses || []).find(x => x.courseid === this.fixedPick);
@@ -618,6 +628,7 @@ Vue.component('planning-config', {
             } catch (e) { this.specialErr = true; this.specialMsg = 'Error: ' + (e.message || e); }
             finally { this.specialSaving = false; }
         },
+        outingAdd(items) { items.forEach(it => this.costs.outing.push({ courseid: it.courseid, name: it.name })); },
         unschedAdd(items) { items.forEach(it => this.costs.unscheduled.push({ courseid: it.courseid, name: it.name })); },
         flexAdd(kind, items) {
             items.forEach(it => {
@@ -641,6 +652,8 @@ Vue.component('planning-config', {
             n.f.filter(x => !(o.f || []).includes(x)).forEach(x => out.push({ label: 'Docente de planta (no se costea)', before: '', after: name(x) }));
             (o.f || []).filter(x => !n.f.includes(x)).forEach(x => out.push({ label: 'Vuelve a costearse', before: name(x), after: '' }));
             n.u.filter(x => !(o.u || []).includes(x)).forEach(x => out.push({ label: 'Sin horario', before: '', after: name(x) }));
+            n.m.filter(x => !(o.m || []).includes(x)).forEach(x => out.push({ label: 'Salida al mar', before: '', after: name(x) }));
+            (o.m || []).filter(x => !n.m.includes(x)).forEach(x => out.push({ label: 'Salida al mar', before: name(x), after: '' }));
             (o.u || []).filter(x => !n.u.includes(x)).forEach(x => out.push({ label: 'Vuelve a tener horario', before: name(x), after: '' }));
             if (!out.length && !this.costs.long_configured) out.push({ label: 'Fijar la lista sugerida del historial', before: 'automática', after: n.l.length + ' asignaturas' });
             if (!out.length && !this.costs.unscheduled_configured) out.push({ label: 'Fijar las asignaturas sin horario', before: 'por nombre', after: n.u.length + ' asignaturas' });

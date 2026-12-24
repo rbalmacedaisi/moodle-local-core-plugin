@@ -472,6 +472,21 @@ class planning_config {
         return ['configured' => false, 'ids' => $ids];
     }
 
+    /**
+     * Salidas al mar: practicas que se dictan en salidas con su propia logistica (fechas sueltas, instructor y cupo).
+     * Se proyectan a todos los que les toca, en una sola fila sin minimo, fuera del tablero semanal; cada salida se
+     * programa aparte como una clase (publisher::publish_outing). No son modulos ni practica profesional.
+     *
+     * @return array [courseid => true]
+     */
+    public static function outing_subjects() {
+        $ids = [];
+        foreach ((array)json_decode((string)get_config('local_grupomakro_core', 'planning_outing_subjects'), true) as $cid) {
+            $ids[(int)$cid] = true;
+        }
+        return $ids;
+    }
+
     /** Valores validos de las asignaturas especiales. */
     const SPECIAL_WHO = ['cuatrimestre', 'nuevo_ingreso'];
     const SPECIAL_MERGE = ['none', 'nocturna', 'todas'];
@@ -626,7 +641,7 @@ class planning_config {
         }
         return ['rate' => self::hour_rate(), 'hours' => (object)$hours, 'long' => array_keys($long['ids']),
             'fixed' => array_keys(self::fixed_cost_subjects()), 'continuing' => $continuing,
-            'unscheduled' => array_keys(self::unscheduled_subjects()['ids'])];
+            'unscheduled' => array_keys(self::unscheduled_subjects()['ids']), 'outing' => array_keys(self::outing_subjects())];
     }
 
     protected static function norm($s) {
@@ -794,6 +809,13 @@ class planning_config {
                 $unschedlist[] = ['courseid' => (int)$c->id, 'name' => $c->fullname];
             }
         }
+        $outinglist = [];
+        if ($outing = self::outing_subjects()) {
+            list($insql, $inparams) = $DB->get_in_or_equal(array_keys($outing));
+            foreach ($DB->get_records_select('course', "id $insql", $inparams, 'fullname', 'id, fullname') as $c) {
+                $outinglist[] = ['courseid' => (int)$c->id, 'name' => $c->fullname];
+            }
+        }
         $allcourses = [];
         foreach ($DB->get_records_sql("SELECT DISTINCT c.id, c.fullname FROM {course} c
                 JOIN {local_learning_courses} l ON l.courseid = c.id ORDER BY c.fullname") as $c) {
@@ -825,7 +847,8 @@ class planning_config {
             'teachers' => $teachers,
             'costs' => ['hour_rate' => self::hour_rate(), 'long' => $longlist, 'fixed' => $fixedlist, 'long_configured' => $long['configured'],
                 'long_suggested' => $long['suggested'], 'all_courses' => $allcourses,
-                'unscheduled' => $unschedlist, 'unscheduled_configured' => $unsched['configured']],
+                'unscheduled' => $unschedlist, 'unscheduled_configured' => $unsched['configured'],
+                'outing' => $outinglist],
             'flexible' => ['auto' => $autolist, 'add' => array_keys($flex['add']), 'remove' => array_keys($flex['remove'])],
             'periods' => $periods,
             'rules' => self::rules(),
@@ -965,18 +988,37 @@ class planning_config {
                         return self::fail('Una asignatura no puede ser a la vez sin horario y de cuatrimestre completo.');
                     }
                 }
+                // Salidas al mar: igual, solo si vienen en los datos.
+                $outing = null;
+                if (array_key_exists('outing', $data)) {
+                    $outing = array_values(array_unique(array_map('intval', (array)$data['outing'])));
+                    foreach ($outing as $cid) {
+                        if (!$DB->record_exists('course', ['id' => $cid])) {
+                            return self::fail('Una de las asignaturas de salida al mar no existe.');
+                        }
+                    }
+                }
+                if (array_intersect($outing ?? array_keys(self::outing_subjects()),
+                        array_merge($ids, $unsched ?? array_keys(self::unscheduled_subjects()['ids'])))) {
+                    return self::fail('Una asignatura de salida al mar no puede ser a la vez sin horario ni de cuatrimestre completo.');
+                }
                 $before = ['rate' => self::hour_rate(), 'long' => array_keys(self::long_subjects()['ids']),
-                    'fixed' => array_keys(self::fixed_cost_subjects()), 'unscheduled' => array_keys(self::unscheduled_subjects()['ids'])];
+                    'fixed' => array_keys(self::fixed_cost_subjects()), 'unscheduled' => array_keys(self::unscheduled_subjects()['ids']),
+                    'outing' => array_keys(self::outing_subjects())];
                 set_config('planning_hour_rate', $rate, 'local_grupomakro_core');
                 set_config('planning_long_subjects', json_encode(array_values(array_unique($ids))), 'local_grupomakro_core');
                 set_config('planning_fixed_cost_subjects', json_encode(array_values(array_unique($fixed))), 'local_grupomakro_core');
                 if ($unsched !== null) {
                     set_config('planning_unscheduled_subjects', json_encode(array_values(array_unique($unsched))), 'local_grupomakro_core');
                 }
+                if ($outing !== null) {
+                    set_config('planning_outing_subjects', json_encode($outing), 'local_grupomakro_core');
+                }
                 self::backup('costos_duracion', ['antes' => $before, 'despues' => ['rate' => $rate, 'long' => $ids, 'fixed' => $fixed,
-                    'unscheduled' => $unsched]]);
+                    'unscheduled' => $unsched, 'outing' => $outing]]);
                 return self::ok('Costos y duración guardados.', ['rate' => self::hour_rate(), 'long' => array_keys(self::long_subjects()['ids']),
-                    'fixed' => array_keys(self::fixed_cost_subjects()), 'unscheduled' => array_keys(self::unscheduled_subjects()['ids'])]);
+                    'fixed' => array_keys(self::fixed_cost_subjects()), 'unscheduled' => array_keys(self::unscheduled_subjects()['ids']),
+                    'outing' => array_keys(self::outing_subjects())]);
 
             case 'flexible':
                 // Ajustes manuales de no obligatorias: 'add' marca, 'remove' desmarca una de credito 0.

@@ -97,6 +97,7 @@ Vue.component('period-projection', {
         <div v-if="view === 'modules'" class="tl-proj-mods">
             <div class="tl-cfg-help mb-2">Asignaturas que se cargan <b>sin clase</b>: no tienen docente, aula ni horario y no aparecen en el tablero.
                 <b>Sin horario</b> = práctica profesional y similares (Configuración → Costos y duración); se carga a todos los que les toca.
+                <b>Salida al mar</b> = se programa aparte, con fechas, instructor y cupo; no se carga al publicar el tablero.
                 <b>Módulo</b> = decidido en "Próximo periodo" (o al juntar cohortes) para estudiantes puntuales; cada uno avanza por su cuenta y no pasa por pago.
                 Se inscriben al publicar, desde la ventana "Publicar" del tablero de horarios.</div>
             <div v-if="groupsLoading && !grouping" class="tl-plan-empty" style="padding:16px">Calculando…</div>
@@ -111,9 +112,10 @@ Vue.component('period-projection', {
                 <div v-for="r in modRows" :key="r.key" class="tl-proj-mods-row">
                     <div class="d-flex align-center" style="gap:8px;cursor:pointer" @click="$set(modOpen, r.key, !modOpen[r.key])">
                         <v-icon size="16">{{ modOpen[r.key] ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
-                        <span class="tl-plan-tag" :class="r.type === 'modulo' ? 'tl-plan-tag-nivel' : 'tl-plan-tag-muted'">{{ r.type === 'modulo' ? 'Módulo · sin pago' : 'Sin horario' }}</span>
+                        <span class="tl-plan-tag" :class="r.type === 'modulo' ? 'tl-plan-tag-nivel' : 'tl-plan-tag-muted'">{{ r.type === 'modulo' ? 'Módulo · sin pago' : (r.type === 'salida' ? 'Salida al mar' : 'Sin horario') }}</span>
                         <b>{{ r.name }}</b>
-                        <span class="tl-cfg-help">· {{ r.type === 'sin_horario' ? 'todas las jornadas' : r.jornada }}<template v-if="r.isolated"> · solo {{ careerName(r.isolated) }}</template></span>
+                        <span class="tl-cfg-help">· {{ r.type === 'modulo' ? r.jornada : 'todas las jornadas' }}<template v-if="r.isolated"> · solo {{ careerName(r.isolated) }}</template><template
+                            v-if="r.type === 'salida'"> · {{ r.students.length - r.loaded }} pendiente(s) de programar{{ r.loaded ? ', ' + r.loaded + ' ya en una salida' : '' }}</template></span>
                         <v-spacer></v-spacer>
                         <b>{{ r.students.length }}</b>&nbsp;<span class="tl-cfg-help">estudiante(s)</span>
                     </div>
@@ -188,7 +190,7 @@ Vue.component('period-projection', {
                                 <span v-if="row.long" class="tl-plan-tag tl-plan-tag-nivel">cuatrimestral</span>
                                 <span v-if="row.decision" class="tl-plan-tag tl-plan-tag-lock">{{ decisionShort[row.decision] }}</span>
                             </div>
-                            <button v-if="canEdit && row.jornada !== 'Sin horario'" class="tl-proj-flexbtn mt-1" @click="decideKey(row.key)"
+                            <button v-if="canEdit && row.jornada !== 'Sin horario' && row.jornada !== 'Salida al mar'" class="tl-proj-flexbtn mt-1" @click="decideKey(row.key)"
                                     title="Abrir como grupo, como módulo (sin horario ni pago) o no abrir">
                                 <v-icon size="12">mdi-tune-variant</v-icon> Decidir apertura</button>
                         </div>
@@ -245,6 +247,8 @@ Vue.component('period-projection', {
                     <v-card-text>
                         <div v-if="groupDetail.type === 'modulo'" class="tl-proj-exc-note mb-2">Módulo: sin docente, horario ni sesiones; cada estudiante
                         avanza por su cuenta hasta el fin del periodo. No pasa por pago. Se crea al publicar, como los módulos del área académica.</div>
+                    <div v-if="groupDetail.type === 'salida'" class="tl-proj-exc-note mb-2">Salida al mar: se programa aparte, con fechas, instructor
+                        y cupo. No va al tablero de horarios ni al gasto.</div>
                     <div v-if="groupDetail.type === 'sin_horario'" class="tl-proj-exc-note mb-2">Sin horario: se carga a los estudiantes sin docente, aula
                         ni sesiones (práctica profesional). No va al tablero de horarios ni al gasto.</div>
                     <div class="tl-cfg-help mb-2">Cohortes: <span v-for="(n, c) in groupDetail.cohorts" :key="c">{{ c }} ({{ n }}); </span></div>
@@ -517,7 +521,7 @@ Vue.component('period-projection', {
                         <span v-if="r.isolated" class="tl-plan-tag tl-plan-tag-lock" title="No se mezcla con otras carreras (Configuración → Reglas de agrupación)">
                             <v-icon size="9" color="#B45309">mdi-lock</v-icon> solo {{ careerName(r.isolated) }}</span>
                         <span v-if="isLong(r.courseid)" class="tl-plan-tag tl-plan-tag-nivel" title="Dura casi todo el cuatrimestre (dos periodos, ~16 semanas)">cuatrimestral</span>
-                        <span v-if="r.unscheduled" class="tl-plan-tag tl-plan-tag-nivel" title="Práctica profesional o similar: se carga sin horario">sin horario</span>
+                        <span v-if="r.unscheduled" class="tl-plan-tag tl-plan-tag-nivel" :title="r.outing ? 'Se programa aparte, en salidas' : 'Práctica profesional o similar: se carga sin horario'">{{ r.outing ? 'salida al mar' : 'sin horario' }}</span>
                         <span v-if="r.flexible" class="tl-plan-tag" :class="r.flexOn ? 'tl-plan-tag-nivel' : 'tl-plan-tag-muted'"
                               title="No obligatoria en un periodo concreto (crédito 0 o marcada en Configuración): no se carga salvo que se active aquí">
                             {{ r.flexOn ? 'no obligatoria · activada' : 'no obligatoria · no se carga' }}</span>
@@ -537,12 +541,12 @@ Vue.component('period-projection', {
                     <span v-for="j in r.jornadas.filter(visibleJ)" :key="j.jornada" class="tl-proj-chip" :class="'tl-proj-chip-' + chipSem(j)" :title="chipHelp(j)">
                         <input v-if="canEdit && !j.groups && !j.exception && !j.merged && !j.closed && !r.unscheduled && j.ready" type="checkbox" class="tl-proj-check"
                                :checked="!!selected[j.ekey]" @click.stop @change="toggleSel(r, j)" title="Marcar para decidir varias a la vez">
-                        <b>{{ r.unscheduled ? 'Sin horario' : abbr(j.jornada) }}</b>
+                        <b>{{ r.outing ? 'Salida al mar' : (r.unscheduled ? 'Sin horario' : abbr(j.jornada)) }}</b>
                         <template v-if="j.flexWaiting && !j.ready">{{ j.flexWaiting }} (no se carga)</template>
                         <template v-else-if="careerFilter && j.mine !== j.ready">{{ j.mine }} de {{ j.ready }}</template>
                         <template v-else>{{ j.ready }}</template>
                         <template v-if="j.flexWaiting && !j.ready"></template>
-                        <template v-else-if="r.unscheduled"> → se carga sin horario</template>
+                        <template v-else-if="r.unscheduled"> → {{ r.outing ? 'pendiente de programar' : 'se carga sin horario' }}</template>
                         <template v-else-if="poolWait(j)"> → <b>{{ poolWait(j) }}</b></template>
                         <template v-else-if="j.closed"> → no abre (decisión)</template>
                         <template v-else-if="j.merged"> → junta con <b>{{ abbr(j.merged.jornada) }}</b></template>
@@ -591,7 +595,12 @@ Vue.component('period-projection', {
                         — {{ (j.exception || j.closed).note }} <span class="tl-proj-exc-by">({{ (j.exception || j.closed).byname }}, {{ fmt((j.exception || j.closed).time) }})</span>
                         <button v-if="canEdit" class="tl-proj-flexbtn" @click.stop="decide(r, j)">Cambiar</button>
                     </div>
-                    <div v-if="r.unscheduled" class="tl-proj-exc-note">
+                    <div v-if="r.outing" class="tl-proj-exc-note">
+                        <v-icon size="12" color="#12345a">mdi-ferry</v-icon>
+                        Salida al mar: les toca a todos, sin mínimo y fuera del tablero semanal. Cada salida se programa aparte, con sus fechas,
+                        instructor y cupo (Configuración → Costos y duración).
+                    </div>
+                    <div v-else-if="r.unscheduled" class="tl-proj-exc-note">
                         <v-icon size="12" color="#1D4ED8">mdi-briefcase-outline</v-icon>
                         Sin horario: se carga a todos los que les toca, en un solo grupo que junta las jornadas, sin mínimo, sin docente
                         ni aula y fuera del tablero de horarios (Configuración → Costos y duración).
@@ -889,7 +898,7 @@ Vue.component('period-projection', {
             if (!this.grouping || !this.grouping.groups) return null;
             const out = {};
             this.grouping.groups.forEach(g => {
-                if (g.type === 'modulo' || g.type === 'sin_horario') return;
+                if (['modulo', 'sin_horario', 'salida'].includes(g.type)) return;
                 const k = g.courseid + '|' + (g.jornada || '') + '|' + (g.isolated_plan || 0);
                 const o = out[k] || (out[k] = { sizes: [], total: 0, adel: 0, ready: 0, keys: {} });
                 const n = (g.students || []).length, a = (g.adel || []).length;
@@ -943,6 +952,7 @@ Vue.component('period-projection', {
                 const unscheduled = this.isUnscheduled(d.courseid);
                 const groups = (closed || merged) ? 0 : (unscheduled ? (d.ready > 0 ? 1 : 0) : (d.ready >= this.min ? Math.ceil(d.ready / this.max) : 0));
                 if (unscheduled) r.unscheduled = true;
+                if (this.isOuting(d.courseid)) r.outing = true;
                 if (d.flexible) { r.flexible = true; r.flexOn = !!d.flex_on; }
                 r.jornadas.push({ jornada, ekey, ready: d.ready, adelanto: d.by_category.adelanto, blocked: d.blocked, flexWaiting: d.flex_waiting || 0,
                     students: studs, byPlan, finishing, exception, closed, merged, groups, blockedLoad,
@@ -1089,17 +1099,19 @@ Vue.component('period-projection', {
         modRowsAll() {
             if (!this.grouping || !this.grouping.groups) return [];
             const st = this.grouping.st || {};
-            return this.grouping.groups.filter(g => g.type === 'modulo' || g.type === 'sin_horario').map(g => ({
+            return this.grouping.groups.filter(g => ['modulo', 'sin_horario', 'salida'].includes(g.type)).map(g => ({
+                loaded: g.type === 'salida' ? (g.students || []).filter(k => (this.result.demand || []).some(d => Number(d.courseid) === Number(g.courseid)
+                    && d.students.some(x => x.key === k && x.loaded))).length : 0,
                 key: g.courseid + '|' + g.jornada + '|' + (g.isolated_plan || 0) + '|' + g.number, type: g.type, courseid: g.courseid,
                 name: g.name, jornada: g.jornada, isolated: g.isolated_plan || 0,
                 decision: g.type === 'modulo' ? (this.exceptionMap[g.courseid + '|' + g.jornada + '|' + (g.isolated_plan || 0)] || null) : null,
                 students: (g.students || []).map(k => Object.assign({ key: k }, st[k] || { name: k }))
                     .sort((a, b) => String(a.name).localeCompare(String(b.name))),
-            })).sort((a, b) => (a.type === b.type ? 0 : a.type === 'sin_horario' ? -1 : 1) || a.name.localeCompare(b.name));
+            })).sort((a, b) => (['salida', 'sin_horario', 'modulo'].indexOf(a.type) - ['salida', 'sin_horario', 'modulo'].indexOf(b.type)) || a.name.localeCompare(b.name));
         },
         modRows() {
             const q = this.q.toLowerCase(), jf = this.jornada, cf = this.careerFilter;
-            return this.modRowsAll.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!jf || r.type === 'sin_horario' || r.jornada === jf))
+            return this.modRowsAll.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!jf || r.type !== 'modulo' || r.jornada === jf))
                 .map(r => cf ? Object.assign({}, r, { students: r.students.filter(s => s.planid === cf) }) : r)
                 .filter(r => r.students.length);
         },
@@ -1375,8 +1387,8 @@ Vue.component('period-projection', {
         exportModules() {
             const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
             const lines = [['Tipo', 'Asignatura', 'Jornada', 'Estudiante', 'Documento', 'Correo', 'Carrera', 'Nivel', 'Egresa', 'En mora', 'Decisión'].map(esc).join(',')];
-            this.modRows.forEach(r => r.students.forEach(s => lines.push([r.type === 'modulo' ? 'Módulo' : 'Sin horario', r.name,
-                r.type === 'sin_horario' ? 'Todas' : r.jornada, s.name, s.documento, s.email, s.plan, s.level, s.finishing ? 'Sí' : '', s.mora ? 'Sí' : '',
+            this.modRows.forEach(r => r.students.forEach(s => lines.push([r.type === 'modulo' ? 'Módulo' : (r.type === 'salida' ? 'Salida al mar' : 'Sin horario'), r.name,
+                r.type === 'modulo' ? r.jornada : 'Todas', s.name, s.documento, s.email, s.plan, s.level, s.finishing ? 'Sí' : '', s.mora ? 'Sí' : '',
                 r.decision ? this.decisionLabel(r.decision) + (r.decision.note ? ' — ' + r.decision.note : '') : ''].map(esc).join(','))));
             const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
             const url = URL.createObjectURL(blob);
@@ -1740,10 +1752,12 @@ Vue.component('period-projection', {
         },
         groupTitle(g, long) {
             if (g.type === 'modulo') return 'Módulo · sin pago';
+            if (g.type === 'salida') return 'Salida al mar';
             if (g.type === 'sin_horario') return 'Sin horario';
             return 'Grupo ' + g.number + (long ? ' de ' + g.of : '');
         },
-        isUnscheduled(cid) { return !!(this.result.costing && (this.result.costing.unscheduled || []).includes(Number(cid))); },
+        isOuting(cid) { return !!(this.result.costing && (this.result.costing.outing || []).includes(Number(cid))); },
+        isUnscheduled(cid) { return this.isOuting(cid) || !!(this.result.costing && (this.result.costing.unscheduled || []).includes(Number(cid))); },
         // Sin horario: las jornadas se juntan en una sola.
         mergeJ(js) {
             const m = { jornada: 'Sin horario', ekey: js[0].ekey, ready: 0, adelanto: 0, blocked: 0, flexWaiting: 0, students: [], byPlan: {},

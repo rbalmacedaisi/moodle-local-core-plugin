@@ -95,7 +95,7 @@ class schedule_board {
         if (isset($demand['grouping'])) {
             $new = [];
             foreach ((array)$demand['grouping']['groups'] as $g) {
-                if (in_array($g['type'] ?? 'grupo', ['modulo', 'sin_horario'], true)) {
+                if (in_array($g['type'] ?? 'grupo', ['modulo', 'sin_horario', 'salida'], true)) {
                     continue;
                 }
                 $k = $rk($g);
@@ -162,7 +162,7 @@ class schedule_board {
         return (int)$g['courseid'] . '|' . trim((string)$g['jornada']) . '|' . (int)($g['isolated_plan'] ?? 0) . '|' . (int)($g['number'] ?? 1);
     }
 
-    /** Grupos de la propuesta guardada que van al tablero (sin modulos ni asignaturas sin horario). */
+    /** Grupos de la propuesta guardada que van al tablero (sin modulos, asignaturas sin horario ni salidas al mar). */
     public static function board_groups($periodid) {
         $saved = planning_config::saved_proposal($periodid);
         if (!$saved) {
@@ -170,7 +170,7 @@ class schedule_board {
         }
         $out = [];
         foreach ($saved['groups'] as $g) {
-            if (in_array($g['type'] ?? 'grupo', ['modulo', 'sin_horario'], true)) {
+            if (in_array($g['type'] ?? 'grupo', ['modulo', 'sin_horario', 'salida'], true)) {
                 continue;
             }
             $out[self::group_key($g)] = $g;

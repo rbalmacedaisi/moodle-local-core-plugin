@@ -874,7 +874,7 @@ class publisher {
         $c->classduration = ($g['end'] - $g['start']) * 60;
         $c->classdays = implode('/', $mask);
         $c->classroomid = $g['roomid'] ?: null;
-        $c->classroomcapacity = $g['roomid'] ? (int)$DB->get_field('gmk_classrooms', 'capacity', ['id' => $g['roomid']]) : 0;
+        $c->classroomcapacity = !empty($g['cupo']) ? (int)$g['cupo'] : ($g['roomid'] ? (int)$DB->get_field('gmk_classrooms', 'capacity', ['id' => $g['roomid']]) : 0);
         $c->initdate = $initdate;
         $c->enddate = $enddate;
         $c->subperiodid = 0;
@@ -934,6 +934,66 @@ class publisher {
             throw $e;
         }
         return (int)$c->id;
+    }
+
+    /**
+     * Publica UNA salida al mar (planning_config::outing_subjects) como clase del periodo, con el mismo motor de las
+     * cohortes intensivas: fechas sueltas, instructor y cola de alumnos, sin aprobar. Un alumno solo puede estar en una
+     * salida abierta de la asignatura en el periodo: eso impide repetirla por doble clic y deja que dos salidas con
+     * alumnos distintos empiecen el mismo dia. $d como publish_intensive, con un solo grupo y su 'cupo'.
+     */
+    public static function publish_outing(array $d) {
+        global $DB;
+        $pid = (int)($d['periodid'] ?? 0);
+        $planid = (int)($d['planid'] ?? 0);
+        $groups = array_values((array)($d['groups'] ?? []));
+        if (count($groups) !== 1) {
+            return ['ok' => false, 'message' => 'Se programa una salida a la vez.'];
+        }
+        $cid = (int)($groups[0]['courseid'] ?? 0);
+        $cupo = (int)($groups[0]['cupo'] ?? 0);
+        $uids = array_values(array_unique(array_filter(array_map('intval', (array)($groups[0]['userids'] ?? [])))));
+        if (!isset(planning_config::outing_subjects()[$cid])) {
+            return ['ok' => false, 'message' => 'La asignatura no está marcada como salida al mar en la configuración.'];
+        }
+        if ($cupo < 1) {
+            return ['ok' => false, 'message' => 'Indique el cupo de la salida.'];
+        }
+        if (!$uids) {
+            return ['ok' => false, 'message' => 'Elija al menos un alumno para la salida.'];
+        }
+        if (count($uids) > $cupo) {
+            return ['ok' => false, 'message' => 'Eligió ' . count($uids) . ' alumnos y el cupo de la salida es ' . $cupo . '.'];
+        }
+        $lock = \core\lock\lock_config::get_lock_factory('local_grupomakro_core_salida')->get_lock($pid . '-' . $cid, 10);
+        if (!$lock) {
+            return ['ok' => false, 'message' => 'Se está publicando otra salida de esta asignatura. Intente de nuevo en un momento.'];
+        }
+        try {
+            list($in, $params) = $DB->get_in_or_equal($uids, SQL_PARAMS_NAMED);
+            $active = $DB->get_fieldset_sql("SELECT DISTINCT userid FROM {local_learning_users}
+                WHERE learningplanid = :plan AND userrolename = 'student' AND status = 'activo' AND userid $in", $params + ['plan' => $planid]);
+            if (count($active) !== count($uids)) {
+                return ['ok' => false, 'message' => 'Hay alumnos elegidos que no están activos en la carrera. Actualice la lista.'];
+            }
+            $busy = $DB->get_records_sql("SELECT u.id, u.firstname, u.lastname FROM {user} u WHERE u.id $in AND (
+                    EXISTS (SELECT 1 FROM {gmk_class_queue} q JOIN {gmk_class} c ON c.id = q.classid
+                             WHERE q.userid = u.id AND c.corecourseid = :c1 AND c.periodid = :p1 AND c.closed = 0)
+                 OR EXISTS (SELECT 1 FROM {gmk_course_progre} cp JOIN {gmk_class} c ON c.id = cp.classid
+                             WHERE cp.userid = u.id AND c.corecourseid = :c2 AND c.periodid = :p2 AND c.closed = 0))",
+                $params + ['c1' => $cid, 'p1' => $pid, 'c2' => $cid, 'p2' => $pid]);
+            if ($busy) {
+                $names = array_map(function ($u) {
+                    return trim($u->firstname . ' ' . $u->lastname);
+                }, array_values($busy));
+                return ['ok' => false, 'message' => 'Ya están en una salida de esta asignatura: ' . implode(', ', array_slice($names, 0, 5))
+                    . (count($names) > 5 ? ' y ' . (count($names) - 5) . ' más' : '') . '.'];
+            }
+            $groups[0]['userids'] = $uids;
+            return self::publish_intensive(['outing' => 1, 'groups' => $groups] + $d);
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -1032,7 +1092,8 @@ class publisher {
             $norm[] = ['key' => 'int-' . $planid . '-' . $cid . '-' . $dates[0], 'courseid' => $cid, 'name' => $cname,
                 'userids' => $userids, 'start' => min($starts), 'end' => max($ends), 'cards' => $cards, 'dates' => $dates,
                 'levels' => [], 'plans' => [$planid], 'planid' => $planid, 'teacherid' => $teacherid, 'roomid' => $roomid,
-                'mode' => $mode, 'jornada' => (string)($g['jornada'] ?? 'Diurna'), 'number' => 1, 'llcid' => (int)$llc->id];
+                'mode' => $mode, 'jornada' => (string)($g['jornada'] ?? 'Diurna'), 'number' => 1, 'llcid' => (int)$llc->id,
+                'cupo' => (int)($g['cupo'] ?? 0)];
         }
         $warn = array_values(array_unique($warn));
         if ($warn && empty($d['force'])) {
@@ -1042,7 +1103,8 @@ class publisher {
         $t0 = time();
         foreach ($norm as $g) {
             $ini = usergetmidnight(strtotime($g['dates'][0] . ' 00:00:00'));
-            $prev = $DB->get_record_select('gmk_class', 'corecourseid = :c AND learningplanid = :p AND periodid = :per AND initdate = :i',
+            // Salidas al mar: dos pueden empezar el mismo dia; la repeticion la evita publish_outing (un alumno, una salida).
+            $prev = !empty($d['outing']) ? false : $DB->get_record_select('gmk_class', 'corecourseid = :c AND learningplanid = :p AND periodid = :per AND initdate = :i',
                 ['c' => $g['courseid'], 'p' => $planid, 'per' => $pid, 'i' => $ini], 'id, name', IGNORE_MULTIPLE);
             if ($prev) {
                 $report['existing'][] = ['classid' => (int)$prev->id, 'name' => $prev->name];

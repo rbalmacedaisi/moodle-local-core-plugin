@@ -58,6 +58,7 @@ class group_builder {
         }
         $long = array_flip((array)($this->res['costing']['long'] ?? []));
         $unsched = array_flip((array)($this->res['costing']['unscheduled'] ?? []));
+        $outing = array_flip((array)($this->res['costing']['outing'] ?? []));
         $assigned = [];      // studentkey => [courseid => groupid]
         $groups = [];
         $alerts = [];
@@ -67,14 +68,15 @@ class group_builder {
         // 1. Filas: separar quien se carga, quien puede adelantar y quien queda con prelacion pendiente.
         $rows = [];
         foreach ($this->res['demand'] as $d) {
-            $nosched = isset($unsched[(int)$d['courseid']]);
-            // Sin horario: todas las jornadas en una sola fila.
-            $jornada = $nosched ? 'Sin horario' : $d['jornada'];
+            // Sin horario y salidas al mar: todas las jornadas en una sola fila, sin minimo ni tablero.
+            $isouting = isset($outing[(int)$d['courseid']]);
+            $nosched = $isouting || isset($unsched[(int)$d['courseid']]);
+            $jornada = $isouting ? 'Salida al mar' : ($nosched ? 'Sin horario' : $d['jornada']);
             $rk = $d['courseid'] . '|' . $jornada . '|' . (int)$d['isolated_plan'];
             $row = $rows[$rk] ?? ['key' => $rk, 'courseid' => (int)$d['courseid'], 'name' => $d['name'], 'jornada' => $jornada,
                 'isolated_plan' => (int)$d['isolated_plan'], 'ready' => [], 'adelanto' => [], 'blocked' => [],
                 'exception' => $nosched ? null : ($exceptions[$rk] ?? null), 'long' => isset($long[(int)$d['courseid']]),
-                'unscheduled' => $nosched];
+                'unscheduled' => $nosched, 'outing' => $isouting];
             foreach ($d['students'] as $x) {
                 if ($x['category'] === 'repite') {
                     continue; // gestion aparte
@@ -162,7 +164,7 @@ class group_builder {
             if ($row['unscheduled']) {
                 // Practica profesional y similares: se carga a todos los que les toca, sin minimo ni division.
                 if ($row['ready']) {
-                    $this->add_group($groups, $assigned, $row, $row['ready'], 1, 'sin_horario');
+                    $this->add_group($groups, $assigned, $row, $row['ready'], 1, $row['outing'] ? 'salida' : 'sin_horario');
                 }
                 continue;
             }
@@ -217,7 +219,7 @@ class group_builder {
         };
         // 3a. Llenar cupos libres de grupos que ya abren.
         foreach ($groups as &$g) {
-            if ($g['type'] === 'modulo' || $g['type'] === 'sin_horario') {
+            if (in_array($g['type'], ['modulo', 'sin_horario', 'salida'], true)) {
                 continue;
             }
             $row = $rows[$g['rowkey']];
@@ -345,7 +347,7 @@ class group_builder {
         }
         unset($g);
 
-        $summary = ['groups' => count($groups), 'modules' => 0, 'exceptions' => 0, 'unscheduled' => 0, 'seats' => 0, 'adelantos' => 0,
+        $summary = ['groups' => count($groups), 'modules' => 0, 'exceptions' => 0, 'unscheduled' => 0, 'outings' => 0, 'seats' => 0, 'adelantos' => 0,
             'students_assigned' => 0, 'alerts' => []];
         foreach ($groups as $g) {
             $summary['seats'] += $g['size'];
@@ -353,6 +355,7 @@ class group_builder {
             $summary['modules'] += $g['type'] === 'modulo' ? 1 : 0;
             $summary['exceptions'] += $g['type'] === 'excepcion' ? 1 : 0;
             $summary['unscheduled'] += $g['type'] === 'sin_horario' ? 1 : 0;
+            $summary['outings'] += $g['type'] === 'salida' ? 1 : 0;
         }
         $summary['students_assigned'] = count(array_filter($assigned));
         foreach ($alerts as $a) {

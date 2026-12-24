@@ -210,9 +210,9 @@ class cohort_pooling {
                 }
             }
         }
-        // No se juntan: sin horario (practica profesional) ni las de cuatrimestre completo (Ingles, Acondicionamiento...):
+        // No se juntan: sin horario (practica profesional), salidas al mar ni las de cuatrimestre completo (Ingles, Acondicionamiento...):
         // se dictan el cuatrimestre entero con su propia secuencia y no se mueven de periodo.
-        $unsched = planning_config::unscheduled_subjects()['ids'];
+        $unsched = planning_config::unscheduled_subjects()['ids'] + planning_config::outing_subjects();
         $long = planning_config::long_subjects()['ids'];
         $keep = [];
         foreach ($out as $rk => $x) {
