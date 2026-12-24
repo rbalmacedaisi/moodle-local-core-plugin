@@ -882,8 +882,39 @@ function absd_mark_user_inactive(int $userid, int $studentstatus_fieldid): void 
         }
     }
 
+    // A plan that is active now is no longer suspended by its contract (it was reactivated by another path).
+    if ($contractplans = absd_contract_suspended_plans($userid)) {
+        absd_set_contract_suspended_plans($userid, array_diff($contractplans,
+            $DB->get_fieldset_select('local_learning_users', 'learningplanid', "userid = ? AND status = 'activo'", [$userid])));
+    }
+
     // 2. Academic status → 'suspendido' for all learning plan enrollments.
     $DB->set_field('local_learning_users', 'status', 'suspendido', ['userid' => $userid]);
+}
+
+/**
+ * Learning plans of the student suspended because their contract is suspended in Odoo (enroll_student, 'suspender').
+ *
+ * @param int $userid
+ * @return int[]
+ */
+function absd_contract_suspended_plans(int $userid): array {
+    global $DB;
+    $value = $DB->get_field('user_preferences', 'value', ['userid' => $userid, 'name' => 'local_grupomakro_contrato_suspendido']);
+    return array_values(array_filter(array_map('intval', explode(',', (string)$value))));
+}
+
+/**
+ * @param int $userid
+ * @param int[] $planids
+ */
+function absd_set_contract_suspended_plans(int $userid, array $planids): void {
+    $planids = array_unique(array_filter(array_map('intval', $planids)));
+    if ($planids) {
+        set_user_preference('local_grupomakro_contrato_suspendido', implode(',', $planids), $userid);
+    } else {
+        unset_user_preference('local_grupomakro_contrato_suspendido', $userid);
+    }
 }
 
 /**
@@ -993,10 +1024,17 @@ function absd_mark_user_active(int $userid, int $studentstatus_fieldid): void {
         }
     }
 
-    // 3. Restore only the entries the absence-check suspended.
+    // 3. Restore only the entries the absence-check suspended: the plans whose contract is suspended in Odoo stay as they are.
+    $params = ['uid' => $userid];
+    $notin = '';
+    if ($contractplans = absd_contract_suspended_plans($userid)) {
+        list($notin, $inparams) = $DB->get_in_or_equal($contractplans, SQL_PARAMS_NAMED, 'cp', false);
+        $notin = "AND learningplanid $notin";
+        $params += $inparams;
+    }
     $DB->execute(
-        "UPDATE {local_learning_users} SET status = 'activo' WHERE userid = :uid AND status = 'suspendido'",
-        ['uid' => $userid]
+        "UPDATE {local_learning_users} SET status = 'activo' WHERE userid = :uid AND status = 'suspendido' $notin",
+        $params
     );
 }
 
