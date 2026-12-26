@@ -12274,7 +12274,8 @@ function gmk_get_pending_grading_items($userid, $classid = 0, $status = 'pending
         if (!$class) {
             return [];
         }
-        if (!$is_admin && (int)$class->instructorid !== (int)$userid) {
+        // The support teacher grades the class too, same as the main instructor.
+        if (!$is_admin && !gmk_user_is_class_instructor_or_support($class, (int)$userid)) {
             return [];
         }
     }
@@ -12337,7 +12338,7 @@ function gmk_get_pending_grading_items($userid, $classid = 0, $status = 'pending
         $assign_course_filter = " AND EXISTS (
             SELECT 1
               FROM {gmk_class} cls
-             WHERE cls.instructorid = :instructorid
+             WHERE (cls.instructorid = :instructorid OR cls.supportinstructorid = :supportinstructorid)
                AND cls.closed = 0
                AND (cls.corecourseid = a.course OR cls.courseid = a.course)
                AND (
@@ -12365,6 +12366,7 @@ function gmk_get_pending_grading_items($userid, $classid = 0, $status = 'pending
                )
         )";
         $assign_params['instructorid'] = $userid;
+        $assign_params['supportinstructorid'] = $userid;
     }
 
     // Pending: ungraded submitted items, plus reopened items that have files attached (orphaned reopenings awaiting grade).
@@ -12460,7 +12462,7 @@ function gmk_get_pending_grading_items($userid, $classid = 0, $status = 'pending
         $quiz_course_filter = " AND EXISTS (
             SELECT 1
               FROM {gmk_class} cls
-             WHERE cls.instructorid = :instructorid
+             WHERE (cls.instructorid = :instructorid OR cls.supportinstructorid = :supportinstructorid)
                AND cls.closed = 0
                AND (cls.corecourseid = q.course OR cls.courseid = q.course)
                AND (
@@ -12488,6 +12490,7 @@ function gmk_get_pending_grading_items($userid, $classid = 0, $status = 'pending
                )
         )";
         $quiz_params['instructorid'] = $userid;
+        $quiz_params['supportinstructorid'] = $userid;
     }
 
     $quiz_needsgrading_condition = ($status === 'history') ? "NOT EXISTS" : "EXISTS";
