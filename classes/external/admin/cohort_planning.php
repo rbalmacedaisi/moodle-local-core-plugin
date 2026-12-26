@@ -123,13 +123,19 @@ class cohort_planning extends external_api {
                 $result['pooling'] = $pool;
                 unset($result['plan_courses'], $result['done'], $result['failed'], $result['course_names']);
             }
+            $grouping = null;
+            if (!$params['horizon']) {
+                $grouping = (new \local_grupomakro_core\local\planning\group_builder($result, planning_config::rules()))->build();
+                $result['graduation'] = \local_grupomakro_core\local\planning\graduation_alerts::build($pid, $result, $grouping);
+            }
             if ($params['groups']) {
-                $result['grouping'] = (new \local_grupomakro_core\local\planning\group_builder($result, planning_config::rules()))->build();
+                $result['grouping'] = $grouping ?? (new \local_grupomakro_core\local\planning\group_builder($result, planning_config::rules()))->build();
                 $saved = planning_config::saved_proposal($pid);
                 $result['saved_proposal'] = $saved ? ['saved_at' => $saved['saved_at'], 'byname' => $saved['byname'],
                     'groups' => count($saved['groups'])] : null;
                 if ($params['board']) {
                     $result['board'] = \local_grupomakro_core\local\planning\schedule_board::load($pid, $result);
+                    $result['board']['graduation'] = $result['graduation'] ?? null;
                 }
             }
         }

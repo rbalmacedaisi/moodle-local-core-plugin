@@ -43,6 +43,9 @@ Vue.component('period-projection', {
                 <div class="tl-proj-kpi tl-proj-kpi-alert" :class="{ 'tl-proj-kpi-click': summary.finishingShort }" @click="summary.finishingShort && (filter = 'finish')"
                      title="Estudiantes que terminan su plan con este periodo y tienen al menos una asignatura sin quórum ni excepción. Clic para verlas.">
                     <b>{{ summary.finishingShort }}</b><span>egresan sin quórum</span></div>
+                <div v-if="gradOther" class="tl-proj-kpi tl-proj-kpi-warn tl-proj-kpi-click" @click="filter = 'finish'" data-grad-otros
+                     title="Otros estudiantes por graduarse a los que les falta algo que no abre: un seminario anterior, una reprobada o una no obligatoria. Clic para verlos.">
+                    <b>{{ gradOther }}</b><span>por graduarse, otros avisos</span></div>
                 <div v-if="summary.mora" class="tl-proj-kpi tl-proj-kpi-alert" title="Estudiantes activos que se cargan en el próximo periodo y están en mora (estado financiero de Odoo). Aparecen con la etiqueta «mora».">
                     <b>{{ summary.mora }}</b><span>en mora</span></div>
             </div>
@@ -508,6 +511,8 @@ Vue.component('period-projection', {
                 </div>
             </div>
         </div>
+        <graduation-alerts v-if="filter === 'finish' && result.graduation" :data="result.graduation" :career="careerFilter" :jornada="jornada"
+                           :period-name="result.period.name" :opened="true"></graduation-alerts>
         <div class="tl-proj-grid-head">
             <span>Asignatura</span><span>Jornadas (estudiantes → grupos)</span><span class="tl-proj-num" title="Se cargan + pueden adelantar">Total</span>
         </div>
@@ -1034,11 +1039,19 @@ Vue.component('period-projection', {
                     else if (j.exception) { groups += 1; covered += j.exception.mode === 'modulo' ? j.exception.userids.length : n; }
                     else {
                         uncovered += n;
-                        j.readyStudents.forEach(x => { if (x.s.finishing && (!cf || x.s.planid === cf)) finishing.add(x.s.lluid); });
+                        j.readyStudents.forEach(x => { if (x.s.finishing && (!cf || x.s.planid === cf)) finishing.add(x.s.userid); });
                     }
                 });
             });
-            return { subjects, groups, covered, uncovered, finishingShort: finishing.size, mora: mora.size };
+            // La misma lista que el tablero y Publicar (graduation_alerts.php); sin ella, lo que se ve aqui.
+            const short = this.result.graduation ? window.GmkGraduation.resume(this.result.graduation, cf, this.jornada).byKey.sin_quorum : finishing.size;
+            return { subjects, groups, covered, uncovered, finishingShort: short, mora: mora.size };
+        },
+        // Personas por graduarse con avisos distintos de "sin quórum" (cada una cuenta una vez; sin las que ya cuenta el otro recuadro).
+        gradOther() {
+            if (!this.result || !this.result.graduation) return 0;
+            const g = window.GmkGraduation.resume(this.result.graduation, this.careerFilter, this.jornada);
+            return Math.max(0, g.people - g.byKey.sin_quorum);
         },
         selectedList() { return Object.values(this.selected); },
         // Juntar cohortes: filtros de carrera, jornada y busqueda.

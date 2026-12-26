@@ -36,6 +36,8 @@ Vue.component('schedule-board', {
                     <div v-for="d in board.proposal_changes.changed" :key="'c' + d.name + d.jornada">↻ <b>{{ d.name }}</b> · {{ d.jornada }}: antes {{ d.was }}, hoy {{ d.now }}</div>
                 </div>
             </div>
+            <graduation-alerts v-if="board.graduation" :data="board.graduation" :period-name="periodName"
+                               note="Es un aviso: no impide ubicar ni publicar los grupos."></graduation-alerts>
             <!-- ayuda -->
             <div class="tl-sb-help" v-if="showHelp">
                 <div><b>Cómo usar el tablero</b> <button class="tl-proj-unx" style="color:#64748B" @click="showHelp = false" title="Ocultar">×</button></div>
@@ -599,6 +601,8 @@ Vue.component('schedule-board', {
                                 <div class="tl-proj-kpi"><b>{{ pub.plan.totals.publicado }}</b><span>ya publicados</span></div>
                                 <div class="tl-proj-kpi"><b>{{ pubSelQueue }}</b><span>estudiantes en cola</span></div>
                             </div>
+                            <graduation-alerts v-if="pub.plan.graduation" :data="pub.plan.graduation" :period-name="periodName"
+                                               note="Revíselo antes de publicar. Es un aviso: no impide publicar."></graduation-alerts>
                             <div class="tl-sb-sec-title">Grupos listos ({{ pubReady.length }})
                                 <button class="tl-proj-flexbtn" @click="pubAll(true)">todos</button><button class="tl-proj-flexbtn" @click="pubAll(false)">ninguno</button></div>
                             <table class="tl-cfg-table tl-sb-pubtable">

@@ -452,6 +452,7 @@ class demand_engine {
             $repite = [];
             $blocked = [];
             $other = []; // cursando, revalida, migracion
+            $pastspecial = []; // especiales por cuatrimestre que ya pasaron y no tiene aprobadas (solo para avisos)
             foreach ($plancourses[$pid] as $cid => $pc) {
                 $st = $h[$cid] ?? null;
                 if ($approved($cid)) {
@@ -470,6 +471,9 @@ class demand_engine {
                     $sq = (int)ceil($pc->ord / 2);
                     $cat = $isfail ? self::CAT_REPITE : ($cq === $sq ? self::CAT_NIVEL : '');
                     if ($cat === '') {
+                        if ($sq < $cq) {
+                            $pastspecial[] = ['courseid' => $cid, 'name' => $pc->name];
+                        }
                         continue;
                     }
                     $subjects[$cid] = (object)[
@@ -594,6 +598,8 @@ class demand_engine {
                 }
             }
             $finishing = $pending > 0 && $beyond === 0 && $nowcount <= max($normal, 4);
+            // Solo para avisos (graduation_alerts): tambien quien estaria egresando si no debiera un seminario ya pasado.
+            $graduating = $pending > 0 && $beyond === count($pastspecial) && $nowcount <= max($normal, 4);
 
             // Solo entra por sus clases del ultimo periodo dictado y ya aprobo todo su plan: no hay nada que planificarle,
             // ni en este periodo ni en los siguientes. Quien tiene algo por repetir o por cursar despues se queda.
@@ -610,7 +616,7 @@ class demand_engine {
                 'email' => (string)$r->email, 'phone' => trim((string)$r->phone1), 'phone2' => trim((string)$r->phone2),
                 'jornada' => $jornada, 'ingreso' => trim((string)$r->ingreso), 'cohort' => $cohortkey,
                 'ord' => $ord, 'level' => self::ord_label($ord), 'registered' => self::ord_label((int)$lv['curord']),
-                'last' => $last, 'finishing' => $finishing, 'flags' => $flags, 'mora' => isset($mora[$uid]),
+                'last' => $last, 'finishing' => $finishing, 'graduating' => $graduating, 'past_special' => $pastspecial, 'flags' => $flags, 'mora' => isset($mora[$uid]),
                 'subjects' => array_values(array_map(function ($s) {
                     return (array)$s;
                 }, $subjects)),

@@ -51,6 +51,7 @@ echo $OUTPUT->header();
 </script>
 
 <script src="<?php echo $CFG->wwwroot; ?>/local/grupomakro_core/js/components/timeline/board_engine.js?v=<?php echo $assetversion; ?>"></script>
+<script src="<?php echo $CFG->wwwroot; ?>/local/grupomakro_core/js/components/timeline/graduation_alerts.js?v=<?php echo $assetversion; ?>"></script>
 <script src="<?php echo $CFG->wwwroot; ?>/local/grupomakro_core/js/components/timeline/schedule_board.js?v=<?php echo $assetversion; ?>"></script>
 <?php
 // Logo de los informes impresos: el mismo del Reporte de Notas (logo del tema); si no hay, el del plugin.

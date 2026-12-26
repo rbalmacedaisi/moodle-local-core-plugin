@@ -517,7 +517,8 @@ class publisher {
         }
         return ['ok' => true, 'message' => '', 'version' => $draft['version'], 'groups' => array_values($rows),
             'modules' => $modules, 'unscheduled' => $unsched, 'totals' => $tot, 'module_due' => $modend,
-            'exclusions' => $board['exclusions'] ?? [], 'students' => $board['students'] ?? (object)[]];
+            'exclusions' => $board['exclusions'] ?? [], 'students' => $board['students'] ?? (object)[],
+            'graduation' => graduation_alerts::build($periodid, $res)];
     }
 
     /**
