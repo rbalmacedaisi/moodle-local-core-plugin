@@ -59,19 +59,10 @@ class modulos {
         $ahora = time();
         foreach ($defs as $clave => $d) {
             $clave = (string)$clave;
-            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/', $clave)) {
-                $r['errores'][$clave] = 'clave inválida';
+            $mal = self::problema_definicion($clave, $d);
+            if ($mal !== '') {
+                $r['errores'][$clave] = $mal;
                 continue;
-            }
-            if (!is_array($d) || empty($d['blocks']) || !isset($d['test']) || !is_array($d['test'])) {
-                $r['errores'][$clave] = 'definición incompleta (faltan blocks o test)';
-                continue;
-            }
-            foreach ($d['test'] as $i => $t) {
-                if (!empty($t['options']) && (!isset($t['answer']) || !isset($t['options'][(int)$t['answer']]))) {
-                    $r['errores'][$clave] = 'pregunta ' . ($i + 1) . ' sin respuesta correcta válida';
-                    continue 2;
-                }
             }
             // Curso por clave completa (TCP-DP-1) o por materia sin el número de clase (TCP-DP).
             $curso = (int)($cursos[$clave] ?? $cursos[preg_replace('/-\d+$/', '', $clave)] ?? 0);
@@ -79,14 +70,7 @@ class modulos {
                 $r['errores'][$clave] = 'el curso ' . $curso . ' no existe';
                 continue;
             }
-            $fila = [
-                'prog' => \core_text::substr((string)($d['prog'] ?? ''), 0, 20),
-                'matcode' => \core_text::substr((string)($d['matCode'] ?? ''), 0, 40),
-                'classno' => (int)($d['classNo'] ?? 1),
-                'titulo' => \core_text::substr((string)($d['title'] ?? $d['moduleName'] ?? $clave), 0, 255),
-                'definicion' => json_encode($d, JSON_UNESCAPED_UNICODE),
-                'timemodified' => $ahora,
-            ];
+            $fila = self::fila_definicion($clave, $d, $ahora);
             $previo = $DB->get_record('gmk_aula_modulo', ['clave' => $clave]);
             if ($previo) {
                 if (!$actualizar) {
@@ -122,6 +106,106 @@ class modulos {
                 self::log((int)$id, 'importado', $porid, $estado);
             }
             $r['creados'][] = $clave;
+        }
+        return $r;
+    }
+
+    /** Lo que impide guardar una definición ('' = sirve). */
+    private static function problema_definicion(string $clave, $d): string {
+        if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/', $clave)) {
+            return 'clave inválida';
+        }
+        if (!is_array($d) || empty($d['blocks']) || !isset($d['test']) || !is_array($d['test'])) {
+            return 'definición incompleta (faltan blocks o test)';
+        }
+        foreach ($d['test'] as $i => $t) {
+            if (!empty($t['options']) && (!isset($t['answer']) || !isset($t['options'][(int)$t['answer']]))) {
+                return 'pregunta ' . ($i + 1) . ' sin respuesta correcta válida';
+            }
+        }
+        return '';
+    }
+
+    /** Columnas de gmk_aula_modulo que salen de la definición. */
+    private static function fila_definicion(string $clave, array $d, int $ahora): array {
+        return [
+            'prog' => \core_text::substr((string)($d['prog'] ?? ''), 0, 20),
+            'matcode' => \core_text::substr((string)($d['matCode'] ?? ''), 0, 40),
+            'classno' => (int)($d['classNo'] ?? 1),
+            'titulo' => \core_text::substr((string)($d['title'] ?? $d['moduleName'] ?? $clave), 0, 255),
+            'definicion' => json_encode($d, JSON_UNESCAPED_UNICODE),
+            'timemodified' => $ahora,
+        ];
+    }
+
+    /**
+     * Académico guarda un módulo creado con IA (Ramiro, 26-dic-2026): entra «enviado», es decir, por aprobar; nunca se
+     * publica solo. Con $rehacer reemplaza uno que no esté aprobado, incluida la redacción que tuviera.
+     */
+    public static function crear(actor $a, string $clave, array $d, int $courseid = 0, bool $rehacer = false): array {
+        global $DB;
+        if (!self::es_academico($a)) {
+            throw new regla_exception('modulo_permiso', 'Solo Académico crea módulos');
+        }
+        $mal = self::problema_definicion($clave, $d);
+        if ($mal !== '') {
+            throw new regla_exception('modulo_definicion', 'El módulo no se puede guardar: ' . $mal);
+        }
+        if ($courseid && !$DB->record_exists('course', ['id' => $courseid])) {
+            throw new regla_exception('curso', 'El curso no existe en Moodle');
+        }
+        $previo = $DB->get_record('gmk_aula_modulo', ['clave' => $clave]);
+        if ($previo && !$rehacer) {
+            throw new regla_exception('modulo_existe', 'Ya existe el módulo ' . $clave);
+        }
+        if ($previo && $previo->estado === 'aprobado') {
+            throw new regla_exception('modulo_estado', 'El módulo está aprobado: devuélvelo antes de volver a crearlo');
+        }
+        $ahora = time();
+        $fila = self::fila_definicion($clave, $d, $ahora) + ['edicion' => null, 'estado' => 'enviado', 'porid' => $a->userid,
+            'pornombre' => $a->nombre, 'nota' => '', 'avisovisto' => 1];
+        if ($previo) {
+            $upd = (object)($fila + ['id' => $previo->id]);
+            if ($courseid && !(int)$previo->corecourseid) {
+                $upd->corecourseid = $courseid;
+            }
+            $DB->update_record('gmk_aula_modulo', $upd);
+            $id = (int)$previo->id;
+        } else {
+            $id = (int)$DB->insert_record('gmk_aula_modulo', (object)($fila + ['clave' => $clave, 'autorid' => 0,
+                'corecourseid' => $courseid, 'qcategoryid' => 0, 'timecreated' => $ahora]));
+        }
+        self::log($id, $previo ? 'rehecho con IA' : 'creado con IA', $a->userid, '', $a->nombre);
+        return ['ok' => true, 'clave' => $clave, 'estado' => 'enviado'];
+    }
+
+    /** Código de materia tal como va en la clave del módulo (SSA: «Mat.» ≠ «MAT»). */
+    private static function codigo_clave(string $code): string {
+        return preg_replace('/[^A-Z0-9_-]+/', '', preg_replace('/\.$/', '_', \core_text::strtoupper(trim($code))));
+    }
+
+    /**
+     * Vincula con su curso los módulos que se sembraron sin curso (los 46 borradores de la v332): sin él ningún docente
+     * los ve. El curso es el de la materia en el plan de estudios (gmk_academico_materia). Idempotente; los que no
+     * encuentran una única materia con curso se quedan igual.
+     * @return array ['vinculados' => [clave => courseid], 'sinCurso' => [claves]]
+     */
+    public static function vincular_sin_curso(): array {
+        global $DB;
+        $r = ['vinculados' => [], 'sinCurso' => []];
+        $cursos = [];
+        foreach ($DB->get_records_select('gmk_academico_materia', 'activo = 1 AND courseid > 0', [], '', 'id, prog, code, courseid') as $x) {
+            $cursos[$x->prog . '|' . self::codigo_clave($x->code)][(int)$x->courseid] = true;
+        }
+        foreach ($DB->get_records('gmk_aula_modulo', ['corecourseid' => 0], 'id', 'id, clave, prog, matcode') as $m) {
+            $c = array_keys($cursos[$m->prog . '|' . self::codigo_clave($m->matcode)] ?? []);
+            if (count($c) !== 1 || !$DB->record_exists('course', ['id' => $c[0]])) {
+                $r['sinCurso'][] = $m->clave;
+                continue;
+            }
+            $DB->set_field('gmk_aula_modulo', 'corecourseid', $c[0], ['id' => $m->id]);
+            self::log((int)$m->id, 'vinculado:' . $c[0], 0, 'curso de la materia en el plan de estudios');
+            $r['vinculados'][$m->clave] = $c[0];
         }
         return $r;
     }
@@ -170,6 +254,57 @@ class modulos {
         ];
     }
 
+    /**
+     * Condición SQL de los módulos de las materias que dicta un docente (curso y carrera de sus grupos).
+     * @return array [sql, params]; sql vacío si no dicta ninguna.
+     */
+    private static function sql_materias_docente(int $userid): array {
+        global $DB;
+        $clases = $DB->get_records_select('gmk_class', 'instructorid = :u1 OR supportinstructorid = :u2',
+            ['u1' => $userid, 'u2' => $userid], '', 'id, corecourseid, learningplanid');
+        $ors = [];
+        $p = [];
+        $i = 0;
+        foreach ($clases as $c) {
+            if (!(int)$c->corecourseid) {
+                continue;
+            }
+            $cond = "corecourseid = :dc$i";
+            $p["dc$i"] = (int)$c->corecourseid;
+            $progs = self::progs_de_plan((int)$c->learningplanid);
+            if ($progs) {
+                [$inp, $pinp] = $DB->get_in_or_equal($progs, SQL_PARAMS_NAMED, "dp{$i}_");
+                $cond .= " AND prog $inp";
+                $p += $pinp;
+            }
+            $ors[] = "($cond)";
+            $i++;
+        }
+        return [$ors ? '(' . implode(' OR ', $ors) . ')' : '', $p];
+    }
+
+    /** Docentes que hoy dictan la materia del módulo: a ellos les sale el aviso cuando el módulo no tiene autor. */
+    private static function docentes_de(\stdClass $m): int {
+        global $DB;
+        if (!(int)$m->corecourseid) {
+            return 0;
+        }
+        $ids = [];
+        foreach ($DB->get_records('gmk_class', ['corecourseid' => (int)$m->corecourseid], '',
+                'id, learningplanid, instructorid, supportinstructorid') as $c) {
+            $progs = self::progs_de_plan((int)$c->learningplanid);
+            if ($progs && !in_array($m->prog, $progs, true)) {
+                continue;
+            }
+            foreach ([(int)$c->instructorid, (int)$c->supportinstructorid] as $u) {
+                if ($u) {
+                    $ids[$u] = true;
+                }
+            }
+        }
+        return count($ids);
+    }
+
     /** Lista. El alumno solo ve módulos aprobados de los cursos donde está inscrito. */
     public static function listar(actor $a, array $f = []): array {
         global $DB;
@@ -187,27 +322,9 @@ class modulos {
         }
         if (self::es_docente($a) && !self::es_academico($a) && !$a->supervisa()) {
             // El docente ve los módulos de las materias que dicta (curso y carrera de sus grupos) y los que redactó.
-            $clases = $DB->get_records_select('gmk_class', 'instructorid = :u1 OR supportinstructorid = :u2',
-                ['u1' => $a->userid, 'u2' => $a->userid], '', 'id, corecourseid, learningplanid');
-            $ors = ['autorid = :yo'];
-            $p['yo'] = $a->userid;
-            $i = 0;
-            foreach ($clases as $c) {
-                if (!(int)$c->corecourseid) {
-                    continue;
-                }
-                $cond = "corecourseid = :dc$i";
-                $p["dc$i"] = (int)$c->corecourseid;
-                $progs = self::progs_de_plan((int)$c->learningplanid);
-                if ($progs) {
-                    [$inp, $pinp] = $DB->get_in_or_equal($progs, SQL_PARAMS_NAMED, "dp{$i}_");
-                    $cond .= " AND prog $inp";
-                    $p += $pinp;
-                }
-                $ors[] = "($cond)";
-                $i++;
-            }
-            $where[] = '(' . implode(' OR ', $ors) . ')';
+            [$mias, $pm] = self::sql_materias_docente($a->userid);
+            $where[] = $mias ? "(autorid = :yo OR $mias)" : 'autorid = :yo';
+            $p += $pm + ['yo' => $a->userid];
         } else if (!self::es_docente($a) && !self::es_academico($a) && !$a->supervisa()) {
             $cursos = array_keys(enrol_get_users_courses($a->userid, true, 'id'));
             if (!$cursos) {
@@ -247,14 +364,15 @@ class modulos {
         return self::resumen($m) + ['definicion' => $d];
     }
 
-    /** El docente guarda su redacción (solo en borrador o devuelto). */
+    /** El docente guarda su redacción (solo en borrador o devuelto). Académico también corrige los que tiene por aprobar. */
     public static function guardar(actor $a, string $clave, array $edicion): array {
         global $DB;
-        if (!self::es_docente($a)) {
-            throw new regla_exception('modulo_permiso', 'Solo los docentes redactan módulos');
+        $acad = self::es_academico($a);
+        if (!$acad && !self::es_docente($a)) {
+            throw new regla_exception('modulo_permiso', 'Solo los docentes y Académico redactan módulos');
         }
         $m = self::registro($clave);
-        if (!reglas::puede_editar_modulo($m->estado)) {
+        if (!reglas::puede_editar_modulo($m->estado, $acad)) {
             throw new regla_exception('modulo_estado', 'El módulo está «' . $m->estado . '»: no se puede editar');
         }
         // Solo campos de contenido; la identidad del módulo (prog, materia, clase) no se toca.
@@ -263,7 +381,7 @@ class modulos {
         $e = array_intersect_key($edicion, array_flip($permitidos));
         $DB->update_record('gmk_aula_modulo', (object)['id' => $m->id, 'edicion' => json_encode($e, JSON_UNESCAPED_UNICODE),
             'titulo' => \core_text::substr((string)($e['title'] ?? $m->titulo), 0, 255), 'timemodified' => time()]);
-        self::log($m->id, 'editado', $a->userid, '');
+        self::log($m->id, 'editado', $a->userid, '', $acad ? $a->nombre : '');
         return ['ok' => true];
     }
 
@@ -275,7 +393,7 @@ class modulos {
             self::es_docente($a), $nota);
         $upd = (object)['id' => $m->id, 'estado' => $estado, 'porid' => $a->userid, 'pornombre' => $a->nombre, 'nota' => $nota,
             'timemodified' => time()];
-        if ($estado === 'enviado') {
+        if ($estado === 'enviado' && !self::es_academico($a)) {
             $upd->autorid = $a->userid; // v331: el autor es quien lo envía y no se pisa después.
         }
         if ($estado === 'devuelto') {
@@ -289,6 +407,9 @@ class modulos {
         $DB->update_record('gmk_aula_modulo', $upd);
         self::log($m->id, $estado, $a->userid, $nota, $a->nombre);
         $r = ['ok' => true, 'estado' => $estado];
+        if ($estado === 'devuelto') {
+            $r['docentes'] = (int)$m->autorid ? 1 : self::docentes_de($m); // 0 = nadie recibe el aviso: lo corrige Académico
+        }
         if ($estado === 'aprobado') {
             $r['banco'] = self::sincronizar_banco(self::registro($clave), $a->userid);
         }
@@ -310,10 +431,15 @@ class modulos {
         return ['ok' => true];
     }
 
-    /** acadModAvisoHTML: módulos devueltos al autor. Marca el aviso como visto si se pide. */
+    /**
+     * acadModAvisoHTML: módulos devueltos al autor. Los de la carga masiva o creados con IA no tienen autor: el aviso les
+     * sale a los docentes que dictan esa materia. Marca el aviso como visto si se pide.
+     */
     public static function avisos(actor $a, bool $marcarvisto = false): array {
         global $DB;
-        $rs = $DB->get_records('gmk_aula_modulo', ['estado' => 'devuelto', 'autorid' => $a->userid]);
+        [$mias, $p] = self::sql_materias_docente($a->userid);
+        $rs = $DB->get_records_select('gmk_aula_modulo', "estado = 'devuelto' AND (autorid = :yo"
+            . ($mias ? " OR (autorid = 0 AND $mias)" : '') . ')', $p + ['yo' => $a->userid], 'timemodified DESC, id');
         $out = [];
         foreach ($rs as $m) {
             $out[] = ['clave' => $m->clave, 'titulo' => $m->titulo, 'por' => self::nombre_por($m),

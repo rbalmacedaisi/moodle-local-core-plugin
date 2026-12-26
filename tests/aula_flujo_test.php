@@ -441,6 +441,61 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertCount(4, modulos::historial('FIS-1') ? array_slice(modulos::historial('FIS-1'), 0, 4) : []);
     }
 
+    private function definicion(string $prog, string $code, string $titulo = 'Clase 1'): array {
+        return ['prog' => $prog, 'matCode' => $code, 'classNo' => 1, 'title' => $titulo,
+            'blocks' => [['t' => 'p', 'h' => 'Intro', 'text' => 'Texto']],
+            'test' => [['q' => '¿Uno?', 'options' => ['a', 'b', 'c'], 'answer' => 1], ['q' => 'Explica']]];
+    }
+
+    public function test_academico_crea_corrige_y_devuelve_modulos_sin_autor(): void {
+        global $DB;
+        $acad = $this->a($this->doc2, 'academico');
+        $doc = $this->a($this->doc);
+        $curso = (int)$this->course->id;
+        $this->falla(fn() => modulos::crear($doc, 'TCP-MET-1', $this->definicion('TCP', 'MET')), 'modulo_permiso');
+        $this->falla(fn() => modulos::crear($acad, 'TCP-MET-1', ['title' => 'x']), 'modulo_definicion');
+        $this->assertSame('enviado', modulos::crear($acad, 'TCP-MET-1', $this->definicion('TCP', 'MET'), $curso)['estado']);
+        $this->assertSame(0, (int)$DB->get_field('gmk_aula_modulo', 'autorid', ['clave' => 'TCP-MET-1']));
+        $this->falla(fn() => modulos::crear($acad, 'TCP-MET-1', $this->definicion('TCP', 'MET')), 'modulo_existe');
+
+        // Sin autor: el aviso de «devuelto» le sale a quien dicta la materia, y a nadie más.
+        $r = modulos::cambiar_estado($acad, 'TCP-MET-1', 'devuelto', 'Falta un ejemplo');
+        $this->assertSame(1, $r['docentes']);
+        $this->assertSame(['TCP-MET-1'], array_column(modulos::avisos($doc), 'clave'));
+        $this->assertSame([], modulos::avisos($this->a($this->ajeno)));
+
+        // Académico lo corrige y lo pasa a revisión sin volverse el autor; el docente no edita uno «enviado».
+        modulos::guardar($acad, 'TCP-MET-1', ['title' => 'Corregido']);
+        modulos::cambiar_estado($acad, 'TCP-MET-1', 'enviado');
+        $this->assertSame(0, (int)$DB->get_field('gmk_aula_modulo', 'autorid', ['clave' => 'TCP-MET-1']));
+        modulos::guardar($acad, 'TCP-MET-1', ['title' => 'Corregido 2']);
+        $this->falla(fn() => modulos::guardar($doc, 'TCP-MET-1', ['title' => 'y']), 'modulo_estado');
+
+        // Rehacer reemplaza también la redacción; nunca un aprobado.
+        modulos::crear($acad, 'TCP-MET-1', $this->definicion('TCP', 'MET', 'Rehecho'), 0, true);
+        $this->assertSame('Rehecho', modulos::obtener($acad, 'TCP-MET-1')['titulo']);
+        $this->assertSame($curso, (int)$DB->get_field('gmk_aula_modulo', 'corecourseid', ['clave' => 'TCP-MET-1']));
+        modulos::cambiar_estado($acad, 'TCP-MET-1', 'aprobado');
+        $this->falla(fn() => modulos::crear($acad, 'TCP-MET-1', $this->definicion('TCP', 'MET'), 0, true), 'modulo_estado');
+    }
+
+    public function test_vincular_modulos_sin_curso(): void {
+        global $DB;
+        $DB->delete_records('gmk_aula_modulo');
+        modulos::importar(['BUC-FIS-1' => $this->definicion('BUC', 'FIS'), 'BUC-NO-1' => $this->definicion('BUC', 'NO'),
+            'SSA-MAT_-1' => $this->definicion('SSA', 'Mat.')], 'borrador', false, [], 2);
+        foreach ([['BUC', 'FIS'], ['SSA', 'Mat.']] as [$prog, $code]) {
+            $DB->insert_record('gmk_academico_materia', (object)['prog' => $prog, 'code' => $code, 'nombre' => $code,
+                'courseid' => $this->course->id, 'activo' => 1, 'timemodified' => time()]);
+        }
+        $this->assertSame([], modulos::avisos($this->a($this->doc)));
+        $r = modulos::vincular_sin_curso();
+        $this->assertSame(['BUC-NO-1'], $r['sinCurso']);
+        $this->assertCount(2, $r['vinculados']);
+        $this->assertSame(2, $DB->count_records('gmk_aula_modulo', ['corecourseid' => $this->course->id]));
+        $this->assertSame([], modulos::vincular_sin_curso()['vinculados']); // idempotente
+    }
+
     public function test_importar_modulos_en_lote(): void {
         global $DB;
         $def = fn(string $prog, string $code, int $answer = 1) => ['prog' => $prog, 'matCode' => $code, 'classNo' => 1,

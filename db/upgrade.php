@@ -5403,5 +5403,14 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210223, 'local', 'grupomakro_core');
     }
 
+    // 20261210230 - Aula: WS local_grupomakro_aula_modulo_crear (modulos con IA desde Academico) y curso de la materia
+    // para los modulos sembrados sin curso (los 46 borradores de la v332). Sin tablas; idempotente.
+    if ($oldversion < 20261210230) {
+        $r = \local_grupomakro_core\aula\modulos::vincular_sin_curso();
+        mtrace('  modulos vinculados a su curso: ' . count($r['vinculados'])
+            . ($r['sinCurso'] ? '; sin curso: ' . implode(', ', $r['sinCurso']) : ''));
+        upgrade_plugin_savepoint(true, 20261210230, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
