@@ -148,15 +148,16 @@ class reglas {
 
     /**
      * Transiciones de un módulo de contenido (acadModSet, 5.11):
-     * docente: borrador|devuelto → enviado; académico: enviado → aprobado | devuelto (con nota).
+     * docente o académico: borrador|devuelto → enviado; académico: enviado → aprobado | devuelto (con nota).
      */
     public static function validar_transicion_modulo(string $de, string $a, string $rol, bool $esdocente, string $nota): void {
         $ok = false;
         if ($a === 'enviado') {
-            $ok = in_array($de, ['borrador', 'devuelto'], true) && $esdocente;
-            if (!$esdocente) {
-                throw new regla_exception('modulo_permiso', 'Solo un docente envía módulos a revisión');
+            // Académico también lo pasa a revisión: hay materias sin docente asignado (Ramiro, 26-dic-2026).
+            if (!$esdocente && $rol !== 'academico') {
+                throw new regla_exception('modulo_permiso', 'Solo un docente o Académico envía módulos a revisión');
             }
+            $ok = in_array($de, ['borrador', 'devuelto'], true);
         } else if ($a === 'aprobado' || $a === 'devuelto') {
             if ($rol !== 'academico') {
                 throw new regla_exception('modulo_permiso', 'Solo Académico aprueba o devuelve módulos');
@@ -171,8 +172,8 @@ class reglas {
         }
     }
 
-    /** Solo se edita un módulo en borrador o devuelto. */
-    public static function puede_editar_modulo(string $estado): bool {
-        return in_array($estado, ['borrador', 'devuelto'], true);
+    /** El docente edita un módulo en borrador o devuelto; Académico, además, el que tiene por aprobar. */
+    public static function puede_editar_modulo(string $estado, bool $academico = false): bool {
+        return in_array($estado, $academico ? ['borrador', 'devuelto', 'enviado'] : ['borrador', 'devuelto'], true);
     }
 }

@@ -2742,6 +2742,13 @@ $functions = array(
         'type' => 'write',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_modulo_crear' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'modulo_crear',
+        'description' => 'Aula v332: Academico guarda un modulo creado con IA (queda por aprobar)',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_modulo_estado' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'modulo_estado',

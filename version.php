@@ -288,3 +288,4 @@ $plugin->version   = 20261210224;         // Inscripcion anticipada (17-dic, pro
 $plugin->version   = 20261210225;         // H6 A322 (18-dic): WS local_grupomakro_academico_cursos_estado (suspende o reactiva las inscripciones de alumno de un usuario, sin asignar roles ni desmatricular). Une h6/cursos-estado 2c8da9c1.
 $plugin->version   = 20261210226;         // H6 R62: delete_class borra tambien gmk_academico_acta/_grupo/_clase de la clase (antes quedaban huerfanas).
 $plugin->version   = 20261210227;         // Practica profesional (23-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_academico_cerrar_practica (cierra el modulo de practica desde la v332). Sin tablas.
+$plugin->version   = 20261210230;         // Modulos con IA desde Academico (26-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_aula_modulo_crear, aviso de devuelto a quien dicta la materia y curso para los 46 borradores. Sin tablas.

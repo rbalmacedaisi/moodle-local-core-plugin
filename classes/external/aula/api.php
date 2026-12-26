@@ -394,16 +394,38 @@ class api extends external_api {
         return new external_function_parameters([
             'clave' => new external_value(PARAM_RAW, ''),
             'edicion' => new external_value(PARAM_RAW, 'JSON'),
+            'actornombre' => new external_value(PARAM_TEXT, 'Nombre de la persona de la v332 que actúa', VALUE_DEFAULT, ''),
         ] + self::comunes());
     }
 
-    public static function modulo_guardar($clave, $edicion, $actorid = 0, $rol = ''): array {
-        return self::correr('modulo_guardar', ['clave' => $clave, 'edicion' => $edicion, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+    public static function modulo_guardar($clave, $edicion, $actornombre = '', $actorid = 0, $rol = ''): array {
+        return self::correr('modulo_guardar', ['clave' => $clave, 'edicion' => $edicion, 'actornombre' => $actornombre, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
             return modulos::guardar($a, $p["clave"], self::json($p["edicion"]));
         });
     }
 
     public static function modulo_guardar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_modulo_crear: Académico guarda un módulo creado con IA; queda por aprobar
+    public static function modulo_crear_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'clave' => new external_value(PARAM_RAW, 'PROG-CODIGO-CLASE'),
+            'definicion' => new external_value(PARAM_RAW, 'JSON, formato ACAD_MOD_DEF'),
+            'courseid' => new external_value(PARAM_INT, 'Curso de Moodle de la materia', VALUE_DEFAULT, 0),
+            'rehacer' => new external_value(PARAM_BOOL, 'Reemplaza el módulo si ya existe y no está aprobado', VALUE_DEFAULT, false),
+            'actornombre' => new external_value(PARAM_TEXT, 'Nombre de la persona de la v332 que actúa', VALUE_DEFAULT, ''),
+        ] + self::comunes());
+    }
+
+    public static function modulo_crear($clave, $definicion, $courseid = 0, $rehacer = false, $actornombre = '', $actorid = 0, $rol = ''): array {
+        return self::correr('modulo_crear', ['clave' => $clave, 'definicion' => $definicion, 'courseid' => $courseid, 'rehacer' => $rehacer, 'actornombre' => $actornombre, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return modulos::crear($a, $p["clave"], self::json($p["definicion"]), $p["courseid"], $p["rehacer"]);
+        });
+    }
+
+    public static function modulo_crear_returns(): external_single_structure {
         return self::salida();
     }
 

@@ -103,6 +103,9 @@ final class aula_reglas_test extends \basic_testcase {
         $this->falla(fn() => reglas::validar_transicion_modulo('enviado', 'devuelto', 'academico', false, ''), 'modulo_nota');
         $this->falla(fn() => reglas::validar_transicion_modulo('aprobado', 'enviado', 'docente', true, ''), 'modulo_estado');
         $this->falla(fn() => reglas::validar_transicion_modulo('borrador', 'aprobado', 'academico', false, ''), 'modulo_estado');
+        reglas::validar_transicion_modulo('borrador', 'enviado', 'academico', false, '');
+        $this->assertTrue(reglas::puede_editar_modulo('enviado', true));
+        $this->assertFalse(reglas::puede_editar_modulo('aprobado', true));
         $this->assertTrue(reglas::puede_editar_modulo('devuelto'));
         $this->assertFalse(reglas::puede_editar_modulo('enviado'));
     }
