@@ -395,6 +395,8 @@ class demand_engine {
         $flexon = planning_config::flexible_enabled((int)$this->period->id);
         // Asignaturas especiales: por cuatrimestre (seminarios) o solo nuevos ingresos miembros de un plan (TPC).
         $special = planning_config::special_subjects();
+        // Practica profesional (asignaturas sin horario): no se adelanta; solo se planifica a quien ya le toca.
+        $noadvance = planning_config::unscheduled_subjects()['ids'];
         $members = [];
         $spname = [];
         foreach ($special as $scid => $sp) {
@@ -484,6 +486,9 @@ class demand_engine {
                 } else if ($pc->ord < $ord) {
                     $cat = self::CAT_ATRASADA;
                 } else if ($pc->ord <= $ord + self::ADELANTO_WINDOW) {
+                    if (isset($noadvance[$cid])) {
+                        continue; // practica profesional
+                    }
                     $cat = self::CAT_ADELANTO;
                 } else {
                     continue; // asignatura de niveles futuros
