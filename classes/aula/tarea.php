@@ -19,13 +19,17 @@ class tarea {
 
     /** Crea la tarea en la sección del grupo. Devuelve el cmid. */
     public static function crear(actor $a, int $classid, string $titulo, string $limite, string $descripcion = '', int $minpalabras = 0): array {
-        global $DB, $CFG;
-        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
         $clase = base::clase($classid);
         base::exigir_docente($clase, $a);
         reglas::validar_tarea_nueva($titulo, $limite, base::hoy_iso());
-        $vence = base::fin_del_dia($limite);
+        return ['cmid' => self::publicar($clase, $titulo, base::fin_del_dia($limite), $descripcion, $minpalabras, $a->userid)];
+    }
 
+    /** Publica la tarea ya validada (la del docente o la del plan automático, con $creadorid = 0). Devuelve el cmid. */
+    public static function publicar(\stdClass $clase, string $titulo, int $vence, string $descripcion, int $minpalabras, int $creadorid): int {
+        global $DB, $CFG;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+        $classid = (int)$clase->id;
         $res = local_grupomakro_create_express_activity($classid, 'assign', trim($titulo), $descripcion, [
             'duedate' => $vence,
             'allowsubmissionsfromdate' => 0,
@@ -45,10 +49,10 @@ class tarea {
         $DB->insert_record('gmk_aula_tarea', (object)[
             'cmid' => $cmid, 'classid' => $classid,
             'minpalabras' => $minpalabras > 0 ? $minpalabras : reglas::tarea_min_palabras(),
-            'creadorid' => $a->userid, 'timecreated' => time(),
+            'creadorid' => $creadorid, 'timecreated' => time(),
         ]);
         base::refrescar_cm((int)$clase->corecourseid, $cmid);
-        return ['cmid' => $cmid];
+        return $cmid;
     }
 
     /**
@@ -139,9 +143,10 @@ class tarea {
             'titulo' => $cm->get_formatted_name(),
             'descripcion' => base::html($i->intro, $i->introformat, $as->get_context(), 'mod_assign', 'intro', null),
             'limite' => $limite,
-            'limiteIso' => $limite ? userdate($limite, '%Y-%m-%d') : '',
+            'limiteIso' => $limite ? userdate($limite, '%Y-%m-%d', 99, false) : '',
             'minPalabras' => (int)$m->minpalabras,
             'creadaEnAula' => !empty($m->id),
+            'plan' => plan::origen((int)$cm->id),
             'visible' => (bool)$cm->visible,
             'anulada' => !empty($m->anulada),
             'anulacion' => !empty($m->anulada) ? [

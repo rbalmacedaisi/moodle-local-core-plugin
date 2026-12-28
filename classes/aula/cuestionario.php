@@ -61,6 +61,11 @@ class cuestionario {
         return !((int)$quiz->timeclose > 0 && $ahora >= (int)$quiz->timeclose);
     }
 
+    /** Publicada con fecha de apertura que aún no llega: el alumno la ve, pero no la puede presentar. */
+    private static function por_abrir(\stdClass $quiz, int $ahora): bool {
+        return (int)$quiz->timeopen > $ahora && !((int)$quiz->timeclose > 0 && $ahora >= (int)$quiz->timeclose);
+    }
+
     // ---------------------------------------------------------------- banco
 
     /** Categoría de preguntas del aula en el curso (propias del docente). */
@@ -293,9 +298,7 @@ class cuestionario {
      *       'n'(preguntas del banco),'preguntas'=>[['q','options','answer'],...],'minutos'(límite de tiempo)]
      */
     public static function crear(actor $a, int $classid, array $o): array {
-        global $DB, $CFG;
         self::req();
-        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
         $clase = base::clase($classid);
         base::exigir_docente($clase, $a);
         $etapa = (int)($o['etapa'] ?? 25);
@@ -323,9 +326,21 @@ class cuestionario {
             self::validar_pregunta((array)$p); // antes de crear nada en Moodle (crear la actividad tarda)
         }
         $titulo = trim((string)($o['titulo'] ?? '')) ?: ('Evaluación ' . $etapa . ' %');
+        return self::publicar($clase, ['titulo' => $titulo, 'etapa' => $etapa, 'abre' => 0, 'cierra' => $cierra,
+            'minutos' => (int)($o['minutos'] ?? 0)], $banco, $propias, $a->userid);
+    }
 
-        $res = local_grupomakro_create_express_activity($classid, 'quiz', $titulo, '', [
-            'timeopen' => 0, 'timeclose' => $cierra, 'attempts' => 1, 'grademethod' => 1,
+    /**
+     * Publica la evaluación ya validada (la del docente o la del plan automático, con $autorid = 0).
+     * $o = ['titulo', 'etapa', 'abre' (ts o 0), 'cierra' (ts o 0), 'minutos']; $banco = ids de preguntas
+     */
+    public static function publicar(\stdClass $clase, array $o, array $banco, array $propias, int $autorid): array {
+        global $CFG;
+        self::req();
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+        [$etapa, $cierra] = [(int)$o['etapa'], (int)$o['cierra']];
+        $res = local_grupomakro_create_express_activity((int)$clase->id, 'quiz', $o['titulo'], '', [
+            'timeopen' => (int)$o['abre'], 'timeclose' => $cierra, 'attempts' => 1, 'grademethod' => 1,
             'timelimit' => max(0, (int)($o['minutos'] ?? 0)) * 60,
         ]);
         $cmid = (int)($res->coursemodule ?? 0);
@@ -333,7 +348,7 @@ class cuestionario {
             throw new regla_exception('moodle', 'Moodle no pudo crear la evaluación');
         }
         try {
-            return self::armar($a, $clase, $cmid, $cierra, $etapa, $banco, $propias);
+            return self::armar($autorid, $clase, $cmid, $cierra, $etapa, $banco, $propias);
         } catch (\Throwable $e) {
             // Si algo falla después de crear la actividad, no se deja una evaluación vacía en el curso.
             try {
@@ -346,7 +361,7 @@ class cuestionario {
     }
 
     /** Segunda mitad de crear(): preguntas, notas y registro de la evaluación. */
-    private static function armar(actor $a, \stdClass $clase, int $cmid, int $cierra, int $etapa, array $banco, array $propias): array {
+    private static function armar(int $autorid, \stdClass $clase, int $cmid, int $cierra, int $etapa, array $banco, array $propias): array {
         global $DB;
         $classid = (int)$clase->id;
         $cm = get_coursemodule_from_id('quiz', $cmid, 0, false, MUST_EXIST);
@@ -359,7 +374,7 @@ class cuestionario {
         if ($propias) {
             $cat = self::categoria_curso((int)$clase->corecourseid);
             foreach ($propias as $p) {
-                $ids[] = self::crear_pregunta($cat, (array)$p, $a->userid);
+                $ids[] = self::crear_pregunta($cat, (array)$p, $autorid);
             }
         }
         foreach ($ids as $qid) {
@@ -370,7 +385,7 @@ class cuestionario {
         $DB->insert_record('gmk_aula_eval', (object)[
             'cmid' => $cmid, 'classid' => $classid, 'etapa' => $etapa,
             'fuente' => $banco ? ($propias ? 'mixta' : 'banco') : 'propias',
-            'estado' => 'abierta', 'creadorid' => $a->userid, 'timecreated' => time(), 'timeclosed' => 0,
+            'estado' => 'abierta', 'creadorid' => $autorid, 'timecreated' => time(), 'timeclosed' => 0,
         ]);
         base::refrescar_cm((int)$clase->corecourseid, $cmid);
         return ['cmid' => $cmid, 'preguntas' => count($ids)];
@@ -425,6 +440,9 @@ class cuestionario {
             'etapa' => $m ? (int)$m->etapa : 0,
             'fuente' => $m ? $m->fuente : 'moodle',
             'abierta' => self::abierta($quiz, $ahora),
+            'abre' => (int)$quiz->timeopen,
+            'porAbrir' => self::por_abrir($quiz, $ahora),
+            'plan' => plan::origen((int)$cm->id),
             'cierra' => (int)$quiz->timeclose,
             'minutos' => (int)round((int)$quiz->timelimit / 60),
             'preguntas' => (int)$DB->count_records('quiz_slots', ['quizid' => $quiz->id]),
@@ -480,6 +498,9 @@ class cuestionario {
                 throw new regla_exception('eval_cerrada', 'La evaluación está cerrada');
             }
             return self::intento($a, (int)$previo->id);
+        }
+        if (self::por_abrir($quiz, time())) {
+            throw new regla_exception('eval_por_abrir', 'La evaluación abre el ' . userdate((int)$quiz->timeopen, '%d/%m/%Y %H:%M', 99, false));
         }
         reglas::validar_presentar(self::abierta($quiz, time()), $previo !== null);
         $quizobj = self::quizobj((int)$quiz->id, $a->userid);

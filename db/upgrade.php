@@ -5427,5 +5427,14 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210240, 'local', 'grupomakro_core');
     }
 
+    // 20261210250 - Aula: tareas y evaluaciones automaticas por grupo (tabla gmk_aula_plan, tarea programada
+    // aula_plan_grupos y 3 WS local_grupomakro_aula_plan_*). No crea nada aqui: lo hace la tarea programada.
+    if ($oldversion < 20261210250) {
+        if (!$dbman->table_exists('gmk_aula_plan')) {
+            $dbman->install_one_table_from_xmldb_file($CFG->dirroot . '/local/grupomakro_core/db/install.xml', 'gmk_aula_plan');
+        }
+        upgrade_plugin_savepoint(true, 20261210250, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

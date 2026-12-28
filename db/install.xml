@@ -2730,6 +2730,26 @@
         <INDEX NAME="classid_ix" UNIQUE="false" FIELDS="classid"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="gmk_aula_plan" COMMENT="Aula v332: tareas y evaluaciones creadas solas para cada grupo desde sus modulos aprobados">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="classid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="tipo" TYPE="char" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="grupo (el grupo tiene plan), tarea o eval"/>
+        <FIELD NAME="ref" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="tarea: gmk_aula_modulo.id; eval: etapa; grupo: 0"/>
+        <FIELD NAME="cmid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="sesion" TYPE="int" LENGTH="5" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="numero de clase del grupo que le da la fecha"/>
+        <FIELD NAME="fija" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="1 = la fecha la puso una persona y ya no se mueve sola"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="clase_tipo_ref_uix" UNIQUE="true" FIELDS="classid, tipo, ref"/>
+        <INDEX NAME="cmid_ix" UNIQUE="false" FIELDS="cmid"/>
+      </INDEXES>
+    </TABLE>
     <TABLE NAME="gmk_aula_modulo" COMMENT="Aula v332 (H7): modulos de contenido (5.11) y su flujo docente-Academico">
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>

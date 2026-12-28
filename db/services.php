@@ -2644,6 +2644,27 @@ $functions = array(
         'type' => 'write',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_plan_ver' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'plan_ver',
+        'description' => 'Aula v332: Plan automatico de tareas y evaluaciones del grupo',
+        'type' => 'read',
+        'ajax' => true,
+    ],
+    'local_grupomakro_aula_plan_activar' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'plan_activar',
+        'description' => 'Aula v332: Activa el plan en un grupo que ya empezo (docente del grupo o Academico)',
+        'type' => 'write',
+        'ajax' => true,
+    ],
+    'local_grupomakro_aula_plan_ajustar' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'plan_ajustar',
+        'description' => 'Aula v332: Cambia la fecha de una tarea o evaluacion del grupo (docente del grupo o Academico)',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_foros_listar' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'foros_listar',
