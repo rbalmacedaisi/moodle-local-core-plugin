@@ -84,9 +84,9 @@ class reglas {
         return (int)round((float)$nota);
     }
 
-    /** acadTareaNota: nota de la entrega; sin entrega y vencida = 0; si no, pendiente. */
+    /** acadTareaNota: la nota puesta vale, aunque el docente haya reabierto la entrega; sin entrega y vencida = 0; si no, pendiente. */
     public static function nota_tarea(?float $nota, bool $entregada, int $limite, int $ahora): ?float {
-        if ($entregada && $nota !== null) {
+        if ($nota !== null) {
             return $nota;
         }
         if (!$entregada && $limite > 0 && $limite < $ahora) {

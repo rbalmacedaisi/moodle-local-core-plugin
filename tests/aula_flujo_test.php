@@ -139,6 +139,97 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame(0, $porid[$this->al2->id]['tareas']);
     }
 
+    /** Ramiro, 28-dic-2026: el módulo vencía por la fecha general aunque el estudiante tuviera su plazo activo. */
+    public function test_plazo_de_cada_estudiante(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = tarea::crear($this->a($this->doc), $cid, 'Módulo', $this->hoy(3))['cmid'];
+        $as = (int)$DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $ayer = time() - DAYSECS;
+        $DB->update_record('assign', (object)['id' => $as, 'duedate' => $ayer, 'cutoffdate' => $ayer]);
+        $txt = str_repeat('palabra ', 90);
+        $notas = fn() => array_column(componentes::de_clase($this->a($this->doc), $cid)['alumnos'], 'tareas', 'userid');
+        $this->assertSame(0, $notas()[$this->al1->id], 'sin plazo propio, vencida cuenta 0');
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $cmid, $txt), 'tarea_fuera_plazo');
+
+        // al1: inscripción al módulo con plazo activo (la prórroga aún no está en Moodle). al2 sigue con la fecha general.
+        $plazo = time() + 20 * DAYSECS;
+        $DB->set_field('gmk_class', 'is_module', 1, ['id' => $cid]);
+        $ins = $DB->insert_record('gmk_module_enrollment', (object)['classid' => $cid, 'userid' => $this->al1->id,
+            'enrolldate' => $ayer, 'duedate' => $plazo, 'status' => 'active', 'timecreated' => $ayer, 'timemodified' => $ayer, 'usermodified' => 2]);
+        $this->assertSame($plazo, tarea::listar($this->a($this->al1), $cid)[0]['limite']);
+        $this->assertSame($ayer, tarea::listar($this->a($this->al2), $cid)[0]['limite']);
+        $this->assertSame($plazo, contenido::detalle($this->a($this->al1), $cid, $cmid, false)['tarea']['limite']);
+        $this->assertSame($plazo, array_column(tarea::detalle($this->a($this->doc), $cid, $cmid)['filas'], 'limite', 'userid')[$this->al1->id]);
+        $this->assertNull($notas()[$this->al1->id], 'con plazo activo sigue pendiente');
+        $this->assertSame(0, $notas()[$this->al2->id]);
+        $this->falla(fn() => tarea::entregar($this->a($this->al2), $cid, $cmid, $txt), 'tarea_fuera_plazo');
+        tarea::entregar($this->a($this->al1), $cid, $cmid, $txt);
+        $this->resetDebugging();
+        $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
+        $this->assertTrue($mia['entregada']);
+        $this->assertFalse($mia['tarde']);
+        $this->assertEquals($plazo, $DB->get_field('assign_user_flags', 'extensionduedate', ['assignment' => $as, 'userid' => $this->al1->id]));
+
+        // al2: excepción de la tarea que solo mueve la fecha de entrega; Moodle cortaría por el cierre general.
+        $DB->insert_record('assign_overrides', (object)['assignid' => $as, 'userid' => $this->al2->id, 'sortorder' => 0, 'duedate' => $plazo]);
+        tarea::entregar($this->a($this->al2), $cid, $cmid, $txt);
+        $this->resetDebugging();
+        $this->assertTrue(tarea::listar($this->a($this->al2), $cid)[0]['miEntrega']['entregada']);
+    }
+
+    /** Las tareas de los módulos solo reciben archivos: no se pide texto, que Moodle no guarda, y el archivo es obligatorio. */
+    public function test_tarea_que_solo_recibe_archivos(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = tarea::crear($this->a($this->doc), $cid, 'Módulo', $this->hoy(3))['cmid'];
+        $as = (int)$DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $DB->set_field('assign_plugin_config', 'value', '0', ['assignment' => $as, 'plugin' => 'onlinetext',
+            'subtype' => 'assignsubmission', 'name' => 'enabled']);
+        $t = tarea::listar($this->a($this->al1), $cid)[0];
+        $this->assertSame([0, true], [$t['minPalabras'], $t['soloArchivos']]);
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $cmid, ''), 'tarea_archivo');
+        tarea::entregar($this->a($this->al1), $cid, $cmid, '', [['nombre' => 'modulo.pdf', 'contenido' => base64_encode('x')]]);
+        $this->resetDebugging();
+        $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
+        $this->assertTrue($mia['entregada']);
+        $this->assertCount(1, $mia['archivos']);
+    }
+
+    /** Lo mismo en las evaluaciones; la que el docente cierra a mano queda cerrada para todos. */
+    public function test_plazo_de_cada_estudiante_en_evaluacion(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 25, 'cierra' => $this->hoy(3), 'preguntas' => [
+            ['q' => '¿2 + 2?', 'options' => ['4', '5'], 'answer' => 0]]])['cmid'];
+        $quiz = (int)$DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $ayer = time() - DAYSECS;
+        $DB->set_field('quiz', 'timeclose', $ayer, ['id' => $quiz]);
+        $plazo = time() + 20 * DAYSECS;
+        $DB->insert_record('quiz_overrides', (object)['quiz' => $quiz, 'userid' => $this->al1->id, 'timeclose' => $plazo]);
+        $de = fn($u) => cuestionario::listar($this->a($u), $cid)[0];
+        $this->assertTrue($de($this->al1)['abierta']);
+        $this->assertSame($plazo, $de($this->al1)['cierra']);
+        $this->assertFalse($de($this->al2)['abierta']);
+        $notas = array_column(componentes::de_clase($this->a($this->doc), $cid)['alumnos'], 'pruebas', 'userid');
+        $this->assertNull($notas[$this->al1->id]);
+        $this->assertSame(0, $notas[$this->al2->id]);
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->al2), $cid, $cmid), 'eval_cerrada');
+        $it = cuestionario::iniciar($this->a($this->al1), $cid, $cmid);
+        $this->assertSame($plazo, $it['vence']);
+        $slot = $it['preguntas'][0];
+        $bien = array_values(array_filter($slot['opciones'], fn($o) => strpos($o['texto'], '4') !== false))[0]['valor'];
+        $r = cuestionario::guardar($this->a($this->al1), $it['intentoId'], [$slot['slot'] => $bien], true);
+        $this->assertArrayNotHasKey('fueraDeTiempo', $r);
+        $this->assertEquals(100, $r['nota']);
+
+        // Cerrada a mano: la excepción de al2 no la reabre.
+        $DB->insert_record('quiz_overrides', (object)['quiz' => $quiz, 'userid' => $this->al2->id, 'timeclose' => $plazo]);
+        $this->assertTrue($de($this->al2)['abierta']);
+        cuestionario::cerrar($this->a($this->doc), $cid, $cmid);
+        $this->assertFalse($de($this->al2)['abierta']);
+    }
+
     /** A281: el docente entra a la sala «de ahora» del grupo sin elegir la actividad. */
     public function test_bbb_sala_de_ahora(): void {
         $gen = $this->getDataGenerator();

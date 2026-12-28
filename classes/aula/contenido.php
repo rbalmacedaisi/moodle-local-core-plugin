@@ -223,10 +223,10 @@ class contenido {
                 $r['foro'] = ['id' => (int)$inst->id, 'tipo' => (string)($inst->type ?? '')];
                 break;
             case 'assign':
-                $r['tarea'] = ['limite' => (int)$inst->duedate];
+                $r['tarea'] = ['limite' => $esalumno ? plazo::de_tarea($cm, $inst, [$a->userid])[$a->userid] : (int)$inst->duedate];
                 break;
             case 'quiz':
-                $r['evaluacion'] = ['abre' => (int)$inst->timeopen, 'cierra' => (int)$inst->timeclose];
+                $r['evaluacion'] = ['abre' => (int)$inst->timeopen, 'cierra' => $esalumno ? plazo::de_eval($cm, $inst, [$a->userid])[$a->userid] : (int)$inst->timeclose];
                 break;
             default:
                 // Tipo propio o desconocido (audvid u otro): campos de texto y enlaces tal cual.

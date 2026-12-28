@@ -72,6 +72,17 @@ class tarea {
         return $m ?: (object)['cmid' => $cmid, 'minpalabras' => reglas::tarea_min_palabras(), 'creadorid' => 0, 'anulada' => 0];
     }
 
+    /**
+     * ¿La tarea solo recibe archivos? Así están las de los módulos: Moodle no guarda el texto, así que no se pide el mínimo
+     * de palabras y el archivo es obligatorio.
+     */
+    private static function solo_archivos(int $assignid): bool {
+        global $DB;
+        $on = $DB->get_records_select_menu('assign_plugin_config',
+            "assignment = ? AND subtype = 'assignsubmission' AND name = 'enabled' AND plugin IN ('onlinetext', 'file')", [$assignid], '', 'plugin, value');
+        return empty($on['onlinetext']) && !empty($on['file']);
+    }
+
     /** ¿La tarea está anulada? (doc 88 G.3 n.º 15) */
     public static function anulada(int $cmid): bool {
         global $DB;
@@ -88,8 +99,22 @@ class tarea {
         return array_map('intval', $DB->get_fieldset_select('gmk_aula_tarea', 'cmid', "anulada = 1 AND cmid $in", $pr));
     }
 
-    /** Datos de una entrega (texto, archivos, nota). */
-    private static function entrega(\assign $as, int $userid): array {
+    /** Fecha límite que rige a un estudiante en la tarea (0 = sin fecha). */
+    private static function limite_de(\cm_info $cm, \assign $as, int $userid): int {
+        return plazo::de_tarea($cm, $as->get_instance(), [$userid])[$userid];
+    }
+
+    /** El resumen, visto por el estudiante: su fecha límite y su entrega. */
+    private static function para_alumno(array $r, \cm_info $cm, \assign $as, int $userid): array {
+        $limite = self::limite_de($cm, $as, $userid);
+        $r['limite'] = $limite;
+        $r['limiteIso'] = $limite ? userdate($limite, '%Y-%m-%d', 99, false) : '';
+        $r['miEntrega'] = self::entrega($as, $userid, $limite);
+        return $r;
+    }
+
+    /** Datos de una entrega (texto, archivos, nota). $limite = el que rige a ese estudiante. */
+    private static function entrega(\assign $as, int $userid, int $limite): array {
         global $DB;
         $sub = $DB->get_record('assign_submission', ['assignment' => $as->get_instance()->id, 'userid' => $userid, 'latest' => 1]);
         $entregada = $sub && $sub->status === 'submitted';
@@ -116,7 +141,6 @@ class tarea {
                 $comentario = format_text($fb->commenttext, $fb->commentformat, ['context' => $as->get_context()]);
             }
         }
-        $limite = (int)$as->get_instance()->duedate;
         $ts = $sub ? (int)$sub->timemodified : 0;
         return [
             'entregada' => $entregada,
@@ -134,13 +158,15 @@ class tarea {
         $i = $as->get_instance();
         $m = self::meta($cm->id);
         $limite = (int)$i->duedate;
+        $soloarchivos = self::solo_archivos((int)$i->id);
         return [
             'cmid' => (int)$cm->id,
             'titulo' => $cm->get_formatted_name(),
             'descripcion' => base::html($i->intro, $i->introformat, $as->get_context(), 'mod_assign', 'intro', null),
             'limite' => $limite,
             'limiteIso' => $limite ? userdate($limite, '%Y-%m-%d') : '',
-            'minPalabras' => (int)$m->minpalabras,
+            'minPalabras' => $soloarchivos ? 0 : (int)$m->minpalabras,
+            'soloArchivos' => $soloarchivos,
             'creadaEnAula' => !empty($m->id),
             'visible' => (bool)$cm->visible,
             'anulada' => !empty($m->anulada),
@@ -170,12 +196,12 @@ class tarea {
             $as = self::cargar_assign($cm);
             $r = self::resumen($cm, $as);
             if ($esalumno) {
-                $r['miEntrega'] = self::entrega($as, $a->userid);
+                $r = self::para_alumno($r, $cm, $as, $a->userid);
             } else {
                 $ent = 0;
                 $porcal = 0;
                 foreach ($alumnos as $uid) {
-                    $e = self::entrega($as, $uid);
+                    $e = self::entrega($as, $uid, 0);
                     if ($e['entregada']) {
                         $ent++;
                         if ($e['nota'] === null) {
@@ -203,14 +229,30 @@ class tarea {
         $as = self::cargar_assign($cm);
         $r = self::resumen($cm, $as);
         if ($esalumno) {
-            $r['miEntrega'] = self::entrega($as, $a->userid);
-            return $r;
+            return self::para_alumno($r, $cm, $as, $a->userid);
         }
         $r['filas'] = [];
-        foreach (base::alumnos($clase) as $uid) {
-            $r['filas'][] = ['userid' => $uid, 'nombre' => base::nombre_usuario($uid)] + self::entrega($as, $uid);
+        foreach (plazo::de_tarea($cm, $as->get_instance(), base::alumnos($clase)) as $uid => $limite) {
+            $r['filas'][] = ['userid' => $uid, 'nombre' => base::nombre_usuario($uid), 'limite' => $limite] + self::entrega($as, $uid, $limite);
         }
         return $r;
+    }
+
+    /**
+     * El estudiante está dentro de su plazo, pero Moodle corta por la fecha de cierre general: se le concede en Moodle la
+     * prórroga hasta su propio plazo para que acepte la entrega. Nunca acorta una prórroga que ya tenga.
+     */
+    private static function abrir_en_moodle(\cm_info $cm, \assign $as, int $userid, int $limite): void {
+        plazo::llevar_a_moodle($cm, $userid);
+        $corte = (int)$as->get_instance()->cutoffdate;
+        if ($limite <= 0 || $corte <= 0 || $corte >= $limite) {
+            return;
+        }
+        $flags = $as->get_user_flags($userid, true);
+        if ((int)$flags->extensionduedate < $limite) {
+            $flags->extensionduedate = $limite;
+            $as->update_user_flags($flags);
+        }
     }
 
     /**
@@ -226,12 +268,18 @@ class tarea {
         }
         $cm = base::cm_de_clase($cmid, 'assign', $clase);
         $as = self::cargar_assign($cm);
-        $actual = self::entrega($as, $a->userid);
+        $limite = self::limite_de($cm, $as, $a->userid);
+        $actual = self::entrega($as, $a->userid, $limite);
         $m = self::meta($cmid);
         if (!empty($m->anulada)) {
             throw new regla_exception('tarea_anulada', 'Esta tarea fue anulada: ya no recibe entregas');
         }
-        reglas::validar_entrega($texto, $actual['entregada'], (int)$as->get_instance()->duedate, time(), (int)$m->minpalabras);
+        $soloarchivos = self::solo_archivos((int)$as->get_instance()->id);
+        reglas::validar_entrega($texto, $actual['entregada'], $limite, time(), $soloarchivos ? 0 : (int)$m->minpalabras);
+        if ($soloarchivos && !$archivos) {
+            throw new regla_exception('tarea_archivo', 'Adjunta el archivo de tu entrega: esta tarea solo recibe archivos');
+        }
+        self::abrir_en_moodle($cm, $as, $a->userid, $limite);
 
         return $a->como(function() use ($as, $texto, $archivos, $a) {
             global $USER;
@@ -286,7 +334,7 @@ class tarea {
             self::activar_comentarios((int)$cm->instance); // tareas creadas antes o desde Moodle
         }
         $as = self::cargar_assign($cm);
-        $e = self::entrega($as, $userid);
+        $e = self::entrega($as, $userid, 0);
         if (!$e['entregada']) {
             throw new regla_exception('sin_entrega', 'El alumno no ha entregado: al vencer el plazo cuenta 0');
         }

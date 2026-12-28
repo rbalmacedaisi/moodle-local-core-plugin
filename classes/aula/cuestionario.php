@@ -446,6 +446,9 @@ class cuestionario {
             if (!$quiz || !empty($cm->deletioninprogress)) {
                 continue; // evaluación a medio crear o borrándose: aún no se lista
             }
+            if ($esalumno) {
+                $quiz = plazo::eval_para($quiz, $cm, $a->userid);
+            }
             $r = self::resumen($cm, $quiz);
             if ($esalumno) {
                 $at = self::intento_de($quiz, $a->userid);
@@ -473,7 +476,7 @@ class cuestionario {
         $clase = base::clase($classid);
         base::exigir_alumno($clase, $a);
         $cm = base::cm_de_clase($cmid, 'quiz', $clase);
-        $quiz = $DB->get_record('quiz', ['id' => $cm->instance], '*', MUST_EXIST);
+        $quiz = plazo::eval_para($DB->get_record('quiz', ['id' => $cm->instance], '*', MUST_EXIST), $cm, $a->userid);
         $previo = self::intento_de($quiz, $a->userid);
         if ($previo && $previo->state === 'inprogress') {
             if (!self::abierta($quiz, time())) {
@@ -482,6 +485,7 @@ class cuestionario {
             return self::intento($a, (int)$previo->id);
         }
         reglas::validar_presentar(self::abierta($quiz, time()), $previo !== null);
+        plazo::llevar_a_moodle($cm, $a->userid);
         $quizobj = self::quizobj((int)$quiz->id, $a->userid);
         if (!$quizobj->has_questions()) {
             throw new regla_exception('eval_sin_preguntas', 'La evaluación no tiene preguntas');
@@ -496,6 +500,15 @@ class cuestionario {
             throw new regla_exception('intento', 'Ese intento no es tuyo');
         }
         return $ao;
+    }
+
+    /** La evaluación del intento con el cierre que rige a su estudiante. */
+    private static function quiz_del_intento($ao): \stdClass {
+        global $DB;
+        // Se parte de la fila de la base: get_quiz() ya trae aplicadas las excepciones de Moodle.
+        $q = clone $ao->get_quiz();
+        $q->timeclose = (int)$DB->get_field('quiz', 'timeclose', ['id' => $q->id], MUST_EXIST);
+        return plazo::eval_para($q, $ao->get_quizobj()->get_cm(), (int)$ao->get_userid());
     }
 
     /** Pregunta como datos para la v332. */
@@ -596,7 +609,7 @@ class cuestionario {
         } else {
             $ao = self::intento_del_actor($a, $attemptid);
         }
-        $quiz = $ao->get_quiz();
+        $quiz = self::quiz_del_intento($ao);
         $terminado = $ao->is_finished();
         $cerrada = !self::abierta($quiz, time());
         $revision = $comodocente || ($terminado && $cerrada);
@@ -648,7 +661,7 @@ class cuestionario {
             throw new regla_exception('eval_ya_presentada', 'Ya la presentaste');
         }
         $ahora = time();
-        $quiz = $ao->get_quiz();
+        $quiz = self::quiz_del_intento($ao);
         $vencido = !self::abierta($quiz, $ahora)
             || ((int)$quiz->timelimit > 0 && $ahora > (int)$ao->get_attempt()->timestart + (int)$quiz->timelimit + 60);
 
