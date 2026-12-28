@@ -5436,5 +5436,10 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210250, 'local', 'grupomakro_core');
     }
 
+    // 20261210310 - Aula: WS local_grupomakro_aula_grabacion_vista (asistencia por ver la clase grabada). Sin tablas.
+    if ($oldversion < 20261210310) {
+        upgrade_plugin_savepoint(true, 20261210310, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

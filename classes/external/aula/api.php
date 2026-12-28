@@ -611,6 +611,24 @@ class api extends external_api {
         return self::salida();
     }
 
+    // ---- local_grupomakro_aula_grabacion_vista: el alumno vio el mínimo de la clase grabada; queda presente en esa sesión
+    public static function grabacion_vista_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+            'cmid' => new external_value(PARAM_INT, 'course module de la sala'),
+        ] + self::comunes());
+    }
+
+    public static function grabacion_vista($classid, $cmid, $actorid = 0, $rol = ''): array {
+        return self::correr('grabacion_vista', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return contenido::grabacion_vista($a, $p["classid"], $p["cmid"]);
+        });
+    }
+
+    public static function grabacion_vista_returns(): external_single_structure {
+        return self::salida();
+    }
+
     // ---- local_grupomakro_aula_foros_listar / foro_crear / foro_detalle / foro_publicar (capacitación 16-dic)
     public static function foros_listar_parameters(): external_function_parameters {
         return new external_function_parameters(['classid' => new external_value(PARAM_INT, '')] + self::comunes());
