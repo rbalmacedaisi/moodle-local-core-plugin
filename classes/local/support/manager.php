@@ -773,7 +773,10 @@ class manager {
                 break;
             case 'resolve':
             case 'close':
-                if ((int)$ticket->first_response_at === 0) {
+                // Un ticket que ya quedó «Resuelto» por el sistema (p. ej. la carta lista) se puede cerrar
+                // aunque nadie del personal haya escrito (v332, H14, 28-dic).
+                if ((int)$ticket->first_response_at === 0
+                        && !($action === 'close' && $ticket->status === self::S_RESOLVED)) {
                     throw new moodle_exception('tkt_err_noresponse', 'local_grupomakro_core');
                 }
                 break;
@@ -984,8 +987,12 @@ class manager {
         global $DB;
         // Prefilter on wall time: business hours never exceed wall hours.
         $params = ['s1' => self::S_WAITING, 's2' => self::S_RESOLVED, 'lim' => $now - $hours * HOURSECS];
-        $where = "status IN (:s1, :s2) AND first_response_at > 0 AND last_staff_msg_at > 0
-                  AND last_staff_msg_at < :lim AND last_student_msg_at < last_staff_msg_at";
+        // Resueltos por el sistema sin respuesta del personal (carta lista, H14 28-dic): cuentan desde resolved_at.
+        $params += ['s3' => self::S_RESOLVED, 'lim2' => $now - $hours * HOURSECS];
+        $where = "((status IN (:s1, :s2) AND first_response_at > 0 AND last_staff_msg_at > 0
+                  AND last_staff_msg_at < :lim AND last_student_msg_at < last_staff_msg_at)
+                  OR (status = :s3 AND first_response_at = 0 AND resolved_at > 0 AND resolved_at < :lim2
+                  AND last_student_msg_at < resolved_at))";
         if ($ids) {
             [$in, $inparams] = $DB->get_in_or_equal(array_map('intval', $ids), SQL_PARAMS_NAMED, 'wr');
             $where .= " AND id $in";
@@ -994,7 +1001,8 @@ class manager {
         $rows = $DB->get_records_select('gmk_tkt_ticket', $where, $params, 'id ASC', '*', 0, 2000);
         $out = [];
         foreach ($rows as $t) {
-            if (business_hours::elapsed((int)$t->last_staff_msg_at, $now, policy::clock($t)) >= $hours * 60) {
+            $desde = (int)$t->first_response_at > 0 ? (int)$t->last_staff_msg_at : (int)$t->resolved_at;
+            if (business_hours::elapsed($desde, $now, policy::clock($t)) >= $hours * 60) {
                 $out[] = $t;
             }
             if (count($out) >= 500) {
@@ -1817,6 +1825,8 @@ class manager {
             if ($t->status !== self::S_RESOLVED) {
                 $out[] = 'resolve';
             }
+            $out[] = 'close';
+        } else if ($t->status === self::S_RESOLVED) {
             $out[] = 'close';
         }
         return $out;
