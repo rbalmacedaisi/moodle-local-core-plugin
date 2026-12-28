@@ -641,7 +641,11 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->falla(fn() => plan::ajustar($this->a($this->doc2), $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]), 'no_es_tuyo');
         $this->falla(fn() => plan::ajustar($this->a($this->al1), $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]), 'no_es_tuyo');
         $this->falla(fn() => plan::ajustar($doc, $cid, $ts[0]['cmid'], ['limite' => $this->hoy(-1)]), 'fecha');
+        // Una tarea huérfana en el curso (sin course_module) no impide cambiar la fecha.
+        $DB->insert_record('assign', (object)['course' => $this->course->id, 'name' => 'Huérfana', 'intro' => '', 'introformat' => FORMAT_HTML]);
         plan::ajustar($doc, $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]);
+        $this->assertSame(1, $DB->count_records('event', ['modulename' => 'assign', 'eventtype' => 'due',
+            'instance' => $DB->get_field('course_modules', 'instance', ['id' => $ts[0]['cmid']]), 'timestart' => strtotime($this->hoy(5) . ' 23:59:59')]));
         tarea::anular($doc, $cid, $ts[1]['cmid'], 'La hacemos en clase con el grupo');
         $s = $DB->get_records('attendance_sessions', ['attendanceid' => $att], 'sessdate', 'id, sessdate');
         $segunda = array_values($s)[1];

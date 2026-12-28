@@ -265,7 +265,8 @@ class plan {
         global $DB, $CFG;
         require_once($CFG->dirroot . '/mod/assign/lib.php');
         $DB->update_record('assign', (object)['id' => $cm->instance, 'duedate' => $limite, 'cutoffdate' => $limite, 'timemodified' => time()]);
-        assign_refresh_events((int)$clase->corecourseid, (int)$cm->instance); // calendario del alumno
+        // Calendario del alumno. Con el cm solo refresca esta tarea; sin él recorre las de todo el curso y falla si hay una huérfana.
+        assign_refresh_events((int)$clase->corecourseid, (int)$cm->instance, $cm);
         base::refrescar_cm((int)$clase->corecourseid, (int)$cm->id);
     }
 
