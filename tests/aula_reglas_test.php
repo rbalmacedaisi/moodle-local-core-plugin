@@ -109,4 +109,16 @@ final class aula_reglas_test extends \basic_testcase {
         $this->assertTrue(reglas::puede_editar_modulo('devuelto'));
         $this->assertFalse(reglas::puede_editar_modulo('enviado'));
     }
+
+    public function test_plan_sesiones_y_plazos(): void {
+        $this->assertSame([1, 2, 3, 4, 5, 6, 7], array_map(fn($n) => reglas::sesion_de_modulo($n, 7, 7), range(1, 7)));
+        $this->assertSame([2, 4, 6, 8, 10, 12, 14], array_map(fn($n) => reglas::sesion_de_modulo($n, 7, 14), range(1, 7)));
+        $this->assertSame([1, 1, 2, 2, 3, 3, 3], array_map(fn($n) => reglas::sesion_de_modulo($n, 7, 3), range(1, 7)));
+        $s = fn(string $f) => ['ini' => strtotime("$f 08:00"), 'fin' => strtotime("$f 10:00")];
+        $dia = fn(array $x, int $n) => date('Y-m-d H:i:s', reglas::cierre_tras_sesion($x, $n));
+        $x = [$s('2027-01-04'), $s('2027-01-11'), $s('2027-01-12')];
+        $this->assertSame('2027-01-10 23:59:59', $dia($x, 1)); // víspera de la siguiente
+        $this->assertSame('2027-01-12 23:59:59', $dia($x, 2)); // días seguidos: al menos el día después
+        $this->assertSame('2027-01-14 23:59:59', $dia($x, 3)); // la última: dos días
+    }
 }

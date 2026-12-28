@@ -23,6 +23,7 @@ use local_grupomakro_core\aula\contenido;
 use local_grupomakro_core\aula\cuestionario;
 use local_grupomakro_core\aula\grupos;
 use local_grupomakro_core\aula\modulos;
+use local_grupomakro_core\aula\plan;
 use local_grupomakro_core\aula\regla_exception;
 use local_grupomakro_core\aula\tarea;
 use local_grupomakro_core\aula\foro;
@@ -227,6 +228,59 @@ class api extends external_api {
     }
 
     public static function tarea_anular_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_plan_ver: Plan automático de tareas y evaluaciones del grupo
+    public static function plan_ver_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+        ] + self::comunes());
+    }
+
+    public static function plan_ver($classid, $actorid = 0, $rol = ''): array {
+        return self::correr('plan_ver', ['classid' => $classid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return plan::ver($a, $p["classid"]);
+        });
+    }
+
+    public static function plan_ver_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_plan_activar: Activa el plan en un grupo que ya empezó (docente del grupo o Académico)
+    public static function plan_activar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+        ] + self::comunes());
+    }
+
+    public static function plan_activar($classid, $actorid = 0, $rol = ''): array {
+        return self::correr('plan_activar', ['classid' => $classid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return plan::activar($a, $p["classid"]);
+        });
+    }
+
+    public static function plan_activar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_plan_ajustar: Cambia la fecha de una tarea o evaluación del grupo (docente del grupo o Académico)
+    public static function plan_ajustar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+            'cmid' => new external_value(PARAM_INT, 'course module'),
+            'datos' => new external_value(PARAM_RAW, 'JSON {limite} o {abre, cierra, minutos}'),
+        ] + self::comunes());
+    }
+
+    public static function plan_ajustar($classid, $cmid, $datos, $actorid = 0, $rol = ''): array {
+        return self::correr('plan_ajustar', ['classid' => $classid, 'cmid' => $cmid, 'datos' => $datos, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return plan::ajustar($a, $p["classid"], $p["cmid"], self::json($p["datos"]));
+        });
+    }
+
+    public static function plan_ajustar_returns(): external_single_structure {
         return self::salida();
     }
 

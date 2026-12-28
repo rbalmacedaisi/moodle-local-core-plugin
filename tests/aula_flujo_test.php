@@ -16,6 +16,7 @@ use local_grupomakro_core\aula\contenido;
 use local_grupomakro_core\aula\foro;
 use local_grupomakro_core\aula\cuestionario;
 use local_grupomakro_core\aula\modulos;
+use local_grupomakro_core\aula\plan;
 use local_grupomakro_core\aula\regla_exception;
 use local_grupomakro_core\aula\tarea;
 
@@ -575,6 +576,121 @@ final class aula_flujo_test extends \advanced_testcase {
             $this->assertStringStartsWith('Marca la respuesta correcta', $e->getMessage());
         }
         $this->assertSame($antes, $DB->count_records('quiz', ['course' => $this->course->id]));
+    }
+
+    /** Grupo con lista de asistencia y sesiones semanales; $inicio = días desde hoy de la primera. */
+    private function con_sesiones(int $inicio, int $n = 7, int $cada = 7): int {
+        global $DB;
+        $att = $this->getDataGenerator()->create_module('attendance', ['course' => $this->course->id]);
+        for ($i = 0; $i < $n; $i++) {
+            $DB->insert_record('attendance_sessions', (object)['attendanceid' => $att->id, 'groupid' => $this->clase->groupid,
+                'sessdate' => strtotime('today 08:00') + ($inicio + $i * $cada) * DAYSECS, 'duration' => 7200, 'timemodified' => time(),
+                'description' => '', 'descriptionformat' => 1]);
+        }
+        $DB->update_record('gmk_class', (object)['id' => $this->clase->id, 'attendancemoduleid' => $att->cmid, 'approved' => 1]);
+        return (int)$att->id;
+    }
+
+    /** Siete módulos de la materia; los de $aprobados, publicados. */
+    private function con_modulos(array $aprobados): void {
+        $defs = [];
+        for ($i = 1; $i <= 7; $i++) {
+            $d = $this->definicion('TCP', 'MET');
+            $d['classNo'] = $i;
+            $d['blocks'] = [['t' => 'act', 'title' => 'Actividad 1. Calentar', 'text' => 'Una'],
+                ['t' => 'act', 'title' => 'Actividad 2. Medir <b>', 'text' => 'Mide y explica.']];
+            $defs['TCP-MET-' . $i] = $d;
+        }
+        modulos::importar($defs, 'enviado', false, ['TCP-MET' => (int)$this->course->id], 2);
+        $this->aprobar($aprobados);
+    }
+
+    private function aprobar(array $clases): void {
+        foreach ($clases as $i) {
+            modulos::cambiar_estado(new actor(2, 'academico'), 'TCP-MET-' . $i, 'aprobado');
+        }
+    }
+
+    public function test_plan_automatico_del_grupo(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $doc = $this->a($this->doc);
+        $att = $this->con_sesiones(3);
+        $this->con_modulos([1, 2, 3]);
+        $r = plan::sincronizar($cid);
+        $this->resetDebugging();
+        // Tres tareas y la evaluación del 25 % (clases 1 y 2). La del 50 % espera el módulo 4.
+        $this->assertSame([true, 4, 0], [$r['activo'], $r['creadas'], $r['movidas']]);
+        $ts = tarea::listar($this->a($this->al1), $cid);
+        $this->assertSame(['Clase 1 · Medir', 'Clase 2 · Medir', 'Clase 3 · Medir'],
+            array_map(fn($t) => trim(strip_tags(html_entity_decode($t['titulo']))), $ts));
+        $this->assertSame([$this->hoy(9), $this->hoy(16), $this->hoy(23)], array_column($ts, 'limiteIso')); // víspera de la siguiente
+        $ev = cuestionario::listar($this->a($this->al1), $cid);
+        $this->assertCount(1, $ev);
+        $this->assertTrue($ev[0]['porAbrir'] && !$ev[0]['abierta']);
+        $this->assertSame([25, strtotime('today 10:00') + 10 * DAYSECS, $this->hoy(16)],
+            [$ev[0]['etapa'], $ev[0]['abre'], date('Y-m-d', $ev[0]['cierra'])]);
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->al1), $cid, $ev[0]['cmid']), 'eval_por_abrir');
+        $peso = $DB->get_fieldset_select('grade_items', 'aggregationcoef', "itemtype = 'mod' AND itemmodule IN ('assign','quiz') AND courseid = ?", [$this->course->id]);
+        $this->assertCount(4, $peso);
+        $this->assertEquals(0, array_sum($peso), 'no altera las ponderaciones de Moodle');
+        // Repetir no duplica.
+        $this->assertSame([0, 0], array_values(array_intersect_key(plan::sincronizar($cid), ['creadas' => 1, 'movidas' => 1])));
+
+        // El docente fija una fecha y anula una tarea; la clase 2 se mueve un día antes: se corre solo lo que sigue al plan.
+        $this->falla(fn() => plan::ajustar($this->a($this->doc2), $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]), 'no_es_tuyo');
+        $this->falla(fn() => plan::ajustar($this->a($this->al1), $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]), 'no_es_tuyo');
+        $this->falla(fn() => plan::ajustar($doc, $cid, $ts[0]['cmid'], ['limite' => $this->hoy(-1)]), 'fecha');
+        plan::ajustar($doc, $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]);
+        tarea::anular($doc, $cid, $ts[1]['cmid'], 'La hacemos en clase con el grupo');
+        $s = $DB->get_records('attendance_sessions', ['attendanceid' => $att], 'sessdate', 'id, sessdate');
+        $segunda = array_values($s)[1];
+        $DB->set_field('attendance_sessions', 'sessdate', $segunda->sessdate - DAYSECS, ['id' => $segunda->id]);
+        $tercera = array_values($s)[2];
+        $DB->set_field('attendance_sessions', 'sessdate', $tercera->sessdate + 2 * DAYSECS, ['id' => $tercera->id]);
+        $this->assertSame([0, 1], array_values(array_intersect_key(plan::sincronizar($cid), ['creadas' => 1, 'movidas' => 1])));
+        $lim = array_column(tarea::listar($doc, $cid), 'limiteIso', 'cmid');
+        $this->assertSame([$this->hoy(5), $this->hoy(16), $this->hoy(23)], array_values($lim));
+        $e = cuestionario::listar($doc, $cid)[0];
+        $this->assertSame([strtotime('today 10:00') + 9 * DAYSECS, $this->hoy(18)], [$e['abre'], date('Y-m-d', $e['cierra'])]);
+
+        // Al aprobar el resto llega lo que falta, sin tocar lo anterior; la evaluación que ya hizo el docente se respeta.
+        cuestionario::crear($doc, $cid, ['titulo' => 'La mía', 'etapa' => 75, 'cierra' => $this->hoy(40), 'fuente' => 'banco', 'n' => 2]);
+        $this->aprobar([4, 5, 6, 7]);
+        $this->assertSame(6, plan::sincronizar($cid)['creadas']); // 4 tareas, 50 % y 100 %
+        $this->assertSame([25, 50, 75, 100], (function($x) { sort($x); return $x; })(array_column(cuestionario::listar($doc, $cid), 'etapa')));
+        $this->assertSame($this->hoy(47), max(array_column(tarea::listar($doc, $cid), 'limiteIso'))); // última clase + 2 días
+        $this->resetDebugging();
+
+        // Con intentos, la apertura no se mueve; y una evaluación se ajusta con cierre después de la apertura.
+        $this->falla(fn() => plan::ajustar($doc, $cid, $e['cmid'], ['abre' => $this->hoy(12), 'cierra' => $this->hoy(11)]), 'fecha');
+        plan::ajustar($doc, $cid, $e['cmid'], ['abre' => $this->hoy(), 'cierra' => $this->hoy(11), 'minutos' => 40]);
+        $e2 = array_values(array_filter(cuestionario::listar($doc, $cid), fn($x) => $x['cmid'] === $e['cmid']))[0];
+        $this->assertSame([true, 40, true, $this->hoy(11)], [$e2['abierta'], $e2['minutos'], $e2['plan']['fija'], date('Y-m-d', $e2['cierra'])]);
+        cuestionario::iniciar($this->a($this->al1), $cid, $e['cmid']);
+        $this->falla(fn() => plan::ajustar($doc, $cid, $e['cmid'], ['abre' => $this->hoy(5), 'cierra' => $this->hoy(11)]), 'eval_con_intentos');
+        $this->assertSame(0, plan::sincronizar($cid)['movidas']);
+    }
+
+    public function test_plan_grupo_que_ya_empezo(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $this->con_sesiones(-10);
+        $this->con_modulos([1, 2, 3, 4, 5, 6, 7]);
+        $this->assertFalse(plan::sincronizar($cid)['activo'], 'no entra solo: ya tuvo clases');
+        $v = plan::ver($this->a($this->doc), $cid);
+        $this->assertTrue($v['puedeActivar'] && $v['empezo'] && !$v['activo']);
+        $this->falla(fn() => plan::activar($this->a($this->doc2), $cid), 'no_es_tuyo');
+        plan::activar($this->a($this->doc), $cid);
+        $t = plan::sincronizar_todos();
+        $this->resetDebugging();
+        $this->assertSame([1, 0], [$t['grupos'], $t['fallos']]);
+        // Clases en -10, -3, 4, 11…: la tarea de la clase 1 ya venció y no se crea.
+        $this->assertCount(6, tarea::listar($this->a($this->doc), $cid));
+        $this->assertCount(4, cuestionario::listar($this->a($this->doc), $cid));
+        $this->falla(fn() => plan::activar($this->a($this->doc), $cid), 'plan');
+        $DB->set_field('gmk_class', 'closed', 1, ['id' => $cid]);
+        $this->assertFalse(plan::sincronizar($cid)['activo'], 'un grupo cerrado no recibe nada');
     }
 
     public function test_ws_actua_como_usuario_v332(): void {

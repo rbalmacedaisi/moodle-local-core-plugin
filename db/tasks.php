@@ -253,6 +253,16 @@ $tasks = [
         'dayofweek' => '*',
     ],
     [
+        // Aula v332: tareas y evaluaciones de cada grupo desde sus modulos aprobados, con las fechas de sus clases.
+        'classname' => 'local_grupomakro_core\task\aula_plan_grupos',
+        'blocking' => 0,
+        'minute' => '*/10',
+        'hour' => '*',
+        'day' => '*',
+        'month' => '*',
+        'dayofweek' => '*',
+    ],
+    [
         // Cartas (20261001130): asignacion, alertas de plazo, recordatorios y resumen diario.
         'classname' => 'local_grupomakro_core\task\letters_sla',
         'blocking' => 0,

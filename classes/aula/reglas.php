@@ -130,6 +130,25 @@ class reglas {
         return $out;
     }
 
+    /** Sesión en que se ve el módulo n de una materia de $total módulos en un grupo de $sesiones sesiones (7 y 7: la misma). */
+    public static function sesion_de_modulo(int $n, int $total, int $sesiones): int {
+        return min($sesiones, max(1, (int)ceil($n * $sesiones / max(1, $total))));
+    }
+
+    /**
+     * Plazo de lo que se deja en una sesión: hasta la víspera de la siguiente. Como mínimo, el día después de la clase
+     * (grupos de varios días seguidos); tras la última sesión, dos días.
+     * @param array $sesiones [['ini' => ts, 'fin' => ts], ...] en orden; $s desde 1
+     */
+    public static function cierre_tras_sesion(array $sesiones, int $s): int {
+        $dia = function(int $ts, string $mover): int {
+            $d = (new \DateTime('@' . $ts))->setTimezone(\core_date::get_server_timezone_object());
+            return $d->modify($mover)->setTime(23, 59, 59)->getTimestamp();
+        };
+        $ini = $sesiones[$s - 1]['ini'];
+        return isset($sesiones[$s]) ? max($dia($ini, '+1 day'), $dia($sesiones[$s]['ini'], '-1 day')) : $dia($ini, '+2 days');
+    }
+
     public static function validar_etapa(int $etapa): void {
         if (!in_array($etapa, self::ETAPAS, true)) {
             throw new regla_exception('etapa', 'La etapa debe ser 25, 50, 75 o 100 %');
