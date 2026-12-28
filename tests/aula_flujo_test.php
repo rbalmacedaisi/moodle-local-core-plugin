@@ -308,6 +308,29 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame([1, 3], [$l['foros'][0]['temas'], $l['foros'][0]['mensajes']]);
     }
 
+    public function test_docente_califica_pregunta_abierta(): void {
+        $cid = (int)$this->clase->id;
+        $cmid = cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 25, 'preguntas' => [
+            ['tipo' => 'vf', 'q' => 'El agua moja', 'answer' => true],
+            ['tipo' => 'abierta', 'q' => 'Explica por qué'],
+        ]])['cmid'];
+        $it = cuestionario::iniciar($this->a($this->al1), $cid, $cmid);
+        $abierta = array_values(array_filter($it['preguntas'], fn($p) => $p['tipo'] === 'essay'))[0]['slot'];
+        $vf = array_values(array_filter($it['preguntas'], fn($p) => $p['tipo'] === 'truefalse'))[0]['slot'];
+        $id = $it['intentoId'];
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc), $id, [$abierta => ['nota' => 80]]), 'eval_sin_terminar');
+        $g = cuestionario::guardar($this->a($this->al1), $id, [$vf => 1, $abierta => 'Porque sí'], true);
+        $this->assertNull($g['nota']); // falta que el docente califique
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc2), $id, [$abierta => ['nota' => 80]]), 'no_es_tuyo');
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc), $id, [$abierta => ['nota' => 101]]), 'tarea_nota');
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc), $id, [99 => ['nota' => 80]]), 'pregunta');
+        $r = cuestionario::calificar($this->a($this->doc), $id, [$abierta => ['nota' => 80, 'comentario' => 'Bien']]);
+        $this->assertSame(0, $r['porCalificar']);
+        $this->assertEquals(90, $r['nota']);
+        $f = cuestionario::listar($this->a($this->doc), $cid)[0]['filas'];
+        $this->assertContains(90.0, array_column($f, 'nota'));
+    }
+
     public function test_evaluacion_con_preguntas_propias(): void {
         $cid = (int)$this->clase->id;
         $this->falla(fn() => cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 30, 'preguntas' => [['q' => 'x', 'options' => ['a', 'b'], 'answer' => 0]]]), 'etapa');

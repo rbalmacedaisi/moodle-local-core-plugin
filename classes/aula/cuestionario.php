@@ -735,6 +735,54 @@ class cuestionario {
         return ['ok' => true, 'estado' => $ao->get_attempt()->state, 'nota' => self::nota_actual($ao)];
     }
 
+    /**
+     * El docente del grupo califica las preguntas abiertas de un intento terminado (y puede corregir la nota de cualquier
+     * otra). $notas = [slot => ['nota' => 0-100, 'comentario' => texto]]. La nota de la evaluación queda en firme cuando no
+     * falta ninguna pregunta por calificar; hasta entonces Moodle la deja sin nota.
+     */
+    public static function calificar(actor $a, int $attemptid, array $notas): array {
+        global $DB;
+        self::req();
+        $ao = self::intentoobj($attemptid);
+        $clase = self::clase_del_quiz((int)$ao->get_cmid(), (int)$ao->get_userid());
+        base::exigir_docente($clase, $a);
+        if (!$ao->is_finished()) {
+            throw new regla_exception('eval_sin_terminar', 'El alumno todavía no termina esta evaluación');
+        }
+        if (!$notas) {
+            throw new regla_exception('nota', 'Escribe la nota de al menos una pregunta');
+        }
+        $slots = array_map('intval', $ao->get_slots());
+        $quba = \question_engine::load_questions_usage_by_activity($ao->get_uniqueid());
+        foreach ($notas as $slot => $n) {
+            if (!in_array((int)$slot, $slots, true)) {
+                throw new regla_exception('pregunta', 'Esa pregunta no es de esta evaluación');
+            }
+            $nota = reglas::normalizar_nota(((array)$n)['nota'] ?? null);
+            if ($nota === null) {
+                throw new regla_exception('nota', 'Escribe la nota de la pregunta, de 0 a 100');
+            }
+            $qa = $quba->get_question_attempt((int)$slot);
+            $texto = trim((string)(((array)$n)['comentario'] ?? ''));
+            $qa->manual_grade(nl2br(s($texto)), $qa->get_max_mark() * $nota / 100, FORMAT_HTML, time(), $a->userid);
+        }
+        $tr = $DB->start_delegated_transaction();
+        \question_engine::save_questions_usage_by_activity($quba);
+        // get_total_mark() es null mientras quede una pregunta por calificar.
+        $DB->update_record('quiz_attempts', (object)['id' => $attemptid, 'sumgrades' => $quba->get_total_mark(), 'timemodified' => time()]);
+        $tr->allow_commit();
+        if (class_exists('\mod_quiz\grade_calculator')) {
+            self::quizobj((int)$ao->get_quizid(), 0)->get_grade_calculator()->recompute_final_grade((int)$ao->get_userid());
+        } else {
+            quiz_save_best_grade($ao->get_quiz(), (int)$ao->get_userid());
+        }
+        $faltan = 0;
+        foreach ($slots as $slot) {
+            $faltan += $quba->get_question_state($slot) === \question_state::$needsgrading ? 1 : 0;
+        }
+        return ['ok' => true, 'intentoId' => $attemptid, 'nota' => self::nota_actual(self::intentoobj($attemptid)), 'porCalificar' => $faltan];
+    }
+
     private static function nota_actual($ao): ?float {
         return self::nota_intento($ao->get_quiz(), $ao->get_attempt());
     }

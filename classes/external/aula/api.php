@@ -373,6 +373,24 @@ class api extends external_api {
         return self::salida();
     }
 
+    // ---- local_grupomakro_aula_eval_calificar: El docente califica las preguntas abiertas de un intento
+    public static function eval_calificar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'attemptid' => new external_value(PARAM_INT, ''),
+            'notas' => new external_value(PARAM_RAW, 'JSON {slot: {nota: 0-100, comentario}}'),
+        ] + self::comunes());
+    }
+
+    public static function eval_calificar($attemptid, $notas, $actorid = 0, $rol = ''): array {
+        return self::correr('eval_calificar', ['attemptid' => $attemptid, 'notas' => $notas, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return cuestionario::calificar($a, $p["attemptid"], self::json($p["notas"]));
+        });
+    }
+
+    public static function eval_calificar_returns(): external_single_structure {
+        return self::salida();
+    }
+
     // ---- local_grupomakro_aula_eval_guardar: Guarda respuestas y, si se pide, envía el intento
     public static function eval_guardar_parameters(): external_function_parameters {
         return new external_function_parameters([
