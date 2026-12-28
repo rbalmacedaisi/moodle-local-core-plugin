@@ -22,7 +22,10 @@ class componentes {
         $alumnos = base::alumnos($clase);
 
         $tareas = [];
-        foreach (contenido::cms_de_clase($clase, 'assign') as $cm) {
+        $cms = contenido::cms_de_clase($clase, 'assign');
+        // La versión del módulo de otra carrera no es del estudiante: ni pendiente ni 0.
+        $ajenas = carrera::ajenas($clase, $cms, $alumnos);
+        foreach ($cms as $cm) {
             if (!$cm->visible) {
                 continue; // Borrador del docente: aún no cuenta (acadPromTareas ignora borradores).
             }
@@ -54,6 +57,9 @@ class componentes {
         foreach ($alumnos as $uid) {
             $nt = [];
             foreach ($tareas as $cmid => $as) {
+                if (isset($ajenas[$uid][$cmid])) {
+                    continue;
+                }
                 $sub = $DB->get_record('assign_submission', ['assignment' => $as->id, 'userid' => $uid, 'latest' => 1], 'id, status');
                 $entregada = $sub && $sub->status === 'submitted';
                 $g = $DB->get_field('assign_grades', 'grade', ['assignment' => $as->id, 'userid' => $uid], IGNORE_MULTIPLE);
