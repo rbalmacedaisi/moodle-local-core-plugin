@@ -4,6 +4,7 @@
 
 namespace local_grupomakro_core;
 
+use local_grupomakro_core\aula\plazo;
 use local_grupomakro_core\aula\reglas;
 use local_grupomakro_core\aula\regla_exception;
 
@@ -49,6 +50,16 @@ final class aula_reglas_test extends \basic_testcase {
         $this->assertNull(reglas::nota_tarea(null, false, 300, 200));
         $this->assertNull(reglas::nota_tarea(null, true, 100, 200));
         $this->assertSame(85.0, reglas::nota_tarea(85.0, true, 100, 200));
+        $this->assertSame(85.0, reglas::nota_tarea(85.0, false, 100, 200), 'entrega reabierta: conserva su nota');
+    }
+
+    public function test_plazo_del_estudiante(): void {
+        $this->assertSame(100, plazo::calcular(100, null, 0, 0));
+        $this->assertSame(300, plazo::calcular(100, null, 0, 300));
+        $this->assertSame(100, plazo::calcular(100, null, 50, 60), 'nunca acorta');
+        $this->assertSame(80, plazo::calcular(100, 80, 0, 0), 'la excepción reemplaza la fecha general');
+        $this->assertSame(200, plazo::calcular(100, 80, 200, 150));
+        $this->assertSame(0, plazo::calcular(0, null, 200, 300), 'sin fecha sigue sin fecha');
     }
 
     public function test_nota_eval_cerrada_sin_presentar_es_cero(): void {
