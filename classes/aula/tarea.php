@@ -189,7 +189,12 @@ class tarea {
         }
         $alumnos = $esalumno ? [] : base::alumnos($clase);
         $out = [];
-        foreach (contenido::cms_de_clase($clase, 'assign', $esalumno ? $a->userid : 0) as $cm) {
+        $cms = contenido::cms_de_clase($clase, 'assign', $esalumno ? $a->userid : 0);
+        $ajenas = carrera::ajenas($clase, $cms, $esalumno ? [$a->userid] : $alumnos);
+        foreach ($cms as $cm) {
+            if ($esalumno && isset($ajenas[$a->userid][$cm->id])) {
+                continue; // es la versión del módulo de otra carrera
+            }
             if (!empty($cm->deletioninprogress) || !$DB->record_exists('assign', ['id' => $cm->instance])) {
                 continue; // tarea a medio crear o borrándose
             }
@@ -200,7 +205,8 @@ class tarea {
             } else {
                 $ent = 0;
                 $porcal = 0;
-                foreach ($alumnos as $uid) {
+                $suyos = array_filter($alumnos, fn($u) => !isset($ajenas[$u][$cm->id]));
+                foreach ($suyos as $uid) {
                     $e = self::entrega($as, $uid, 0);
                     if ($e['entregada']) {
                         $ent++;
@@ -211,7 +217,7 @@ class tarea {
                 }
                 $r['entregas'] = $ent;
                 $r['porCalificar'] = $porcal;
-                $r['alumnos'] = count($alumnos);
+                $r['alumnos'] = count($suyos);
             }
             $out[] = $r;
         }
@@ -232,7 +238,12 @@ class tarea {
             return self::para_alumno($r, $cm, $as, $a->userid);
         }
         $r['filas'] = [];
-        foreach (plazo::de_tarea($cm, $as->get_instance(), base::alumnos($clase)) as $uid => $limite) {
+        $alumnos = base::alumnos($clase);
+        $ajenas = carrera::ajenas($clase, contenido::cms_de_clase($clase, 'assign'), $alumnos);
+        foreach (plazo::de_tarea($cm, $as->get_instance(), $alumnos) as $uid => $limite) {
+            if (isset($ajenas[$uid][$cm->id])) {
+                continue; // a este estudiante le toca la versión de su carrera
+            }
             $r['filas'][] = ['userid' => $uid, 'nombre' => base::nombre_usuario($uid), 'limite' => $limite] + self::entrega($as, $uid, $limite);
         }
         return $r;
@@ -273,6 +284,9 @@ class tarea {
         $m = self::meta($cmid);
         if (!empty($m->anulada)) {
             throw new regla_exception('tarea_anulada', 'Esta tarea fue anulada: ya no recibe entregas');
+        }
+        if (isset(carrera::ajenas($clase, contenido::cms_de_clase($clase, 'assign'), [$a->userid])[$a->userid][$cmid])) {
+            throw new regla_exception('tarea_otra_carrera', 'Este módulo es para otra carrera: entrega el de la tuya');
         }
         $soloarchivos = self::solo_archivos((int)$as->get_instance()->id);
         reglas::validar_entrega($texto, $actual['entregada'], $limite, time(), $soloarchivos ? 0 : (int)$m->minpalabras);

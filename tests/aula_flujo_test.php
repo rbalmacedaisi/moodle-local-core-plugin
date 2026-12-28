@@ -21,6 +21,7 @@ use local_grupomakro_core\aula\tarea;
 
 /**
  * @covers \local_grupomakro_core\aula\tarea
+ * @covers \local_grupomakro_core\aula\carrera
  * @covers \local_grupomakro_core\aula\cuestionario
  * @covers \local_grupomakro_core\aula\componentes
  * @covers \local_grupomakro_core\aula\contenido
@@ -176,6 +177,71 @@ final class aula_flujo_test extends \advanced_testcase {
         tarea::entregar($this->a($this->al2), $cid, $cmid, $txt);
         $this->resetDebugging();
         $this->assertTrue(tarea::listar($this->a($this->al2), $cid)[0]['miEntrega']['entregada']);
+    }
+
+    /** Ramiro, 28-dic-2026: Informática tiene un módulo general y otro «PARA BUZOS»; cada quien ve el de su carrera. */
+    public function test_modulo_segun_la_carrera(): void {
+        global $DB;
+        $dbman = $DB->get_manager();
+        if (!$dbman->table_exists('local_learning_users')) { // tabla de otro plugin: en este entorno puede no estar
+            $t = new \xmldb_table('local_learning_users');
+            $t->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+            $t->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $t->add_field('learningplanid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $t->add_field('userrolename', XMLDB_TYPE_CHAR, '50');
+            $t->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $dbman->create_table($t);
+        }
+        $cid = (int)$this->clase->id;
+        $doc = $this->a($this->doc);
+        [$az, $so] = [(int)$this->al1->id, (int)$this->al2->id];
+        foreach ([[$az, 2], [$az, 30], [$so, 3], [$so, 14]] as [$u, $plan]) {
+            $DB->insert_record('local_learning_users', (object)['userid' => $u, 'learningplanid' => $plan, 'userrolename' => 'student']);
+        }
+        $gen = tarea::crear($doc, $cid, 'INFORMÁTICA APLICADA (MÓDULO)', $this->hoy(3))['cmid'];
+        $buz = tarea::crear($doc, $cid, 'INFORMÁTICA APLICADA (MÓDULO) PARA BUZOS', $this->hoy(3))['cmid'];
+        $ve = fn($al) => array_column(tarea::listar($this->a($al), $cid), 'cmid');
+        $this->assertSame([$gen, $buz], $ve($this->al1), 'solo se separan los módulos');
+
+        $DB->set_field('gmk_class', 'is_module', 1, ['id' => $cid]);
+        $this->assertSame([$gen], $ve($this->al1));
+        $this->assertSame([$buz], $ve($this->al2));
+        $enarbol = function($al) use ($cid) {
+            $ids = [];
+            foreach (contenido::arbol($this->a($al), $cid)['secciones'] as $s) {
+                $ids = array_merge($ids, array_column($s['items'], 'cmid'));
+            }
+            return $ids;
+        };
+        $this->assertContains($gen, $enarbol($this->al1));
+        $this->assertNotContains($buz, $enarbol($this->al1));
+        $this->assertNotContains($gen, $enarbol($this->al2));
+
+        // El docente ve en cada una solo a los suyos, y nadie entrega la de otra carrera.
+        $this->assertSame([1, 1], array_column(tarea::listar($doc, $cid), 'alumnos'));
+        $this->assertSame([$so], array_column(tarea::detalle($doc, $cid, $buz)['filas'], 'userid'));
+        $txt = str_repeat('palabra ', 90);
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $buz, $txt), 'tarea_otra_carrera');
+
+        // La nota: azafata con 91 en el suyo; el de buzos vencido no le cuenta 0.
+        tarea::entregar($this->a($this->al1), $cid, $gen, $txt);
+        tarea::calificar($doc, $cid, $gen, $az, 91);
+        $this->resetDebugging();
+        $as = fn($cm) => (int)$DB->get_field('course_modules', 'instance', ['id' => $cm]);
+        $DB->set_field('assign', 'duedate', time() - DAYSECS, ['id' => $as($buz)]);
+        $notas = fn() => array_column(componentes::de_clase($doc, $cid)['alumnos'], null, 'userid');
+        $this->assertEquals(91, $notas()[$az]['tareas']);
+        $this->assertSame([$gen], array_keys($notas()[$az]['detalle']['tareas']));
+        $this->assertEquals(0, $notas()[$so]['tareas']);
+
+        // Soldadura que ya hizo la general y tiene nota: conserva esa y no se le pide la de buzos.
+        $DB->insert_record('assign_submission', (object)['assignment' => $as($gen), 'userid' => $so, 'timecreated' => 1, 'timemodified' => 1,
+            'status' => 'submitted', 'groupid' => 0, 'attemptnumber' => 0, 'latest' => 1]);
+        $this->assertSame([$gen, $buz], $ve($this->al2), 'entregada sin nota: ve las dos');
+        $DB->insert_record('assign_grades', (object)['assignment' => $as($gen), 'userid' => $so, 'timecreated' => 1, 'timemodified' => 1,
+            'grader' => 2, 'grade' => 91, 'attemptnumber' => 0]);
+        $this->assertSame([$gen], $ve($this->al2));
+        $this->assertEquals(91, $notas()[$so]['tareas']);
     }
 
     /** Las tareas de los módulos solo reciben archivos: no se pide texto, que Moodle no guarda, y el archivo es obligatorio. */
