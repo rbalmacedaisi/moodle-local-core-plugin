@@ -2777,6 +2777,13 @@ $functions = array(
         'type' => 'read',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_grabacion_vista' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'grabacion_vista',
+        'description' => 'Aula v332: el alumno vio el minimo de la clase grabada y queda presente en esa sesion',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_modulo_historial' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'modulo_historial',

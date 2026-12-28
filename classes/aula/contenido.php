@@ -293,6 +293,27 @@ class contenido {
     }
 
     /**
+     * El alumno ya vio el mínimo de la clase grabada (Ramiro, 28-dic-2026: «que el marcado funcione igual que en el LXP»):
+     * queda presente en la sesión de asistencia de esa sala, con la misma función que usa el LXP. El tiempo visto lo cuenta
+     * la API ISI; aquí se comprueba que la clase sea suya, que ya haya ocurrido y que tenga grabación.
+     */
+    public static function grabacion_vista(actor $a, int $classid, int $cmid): array {
+        $clase = base::clase($classid);
+        if (!base::es_alumno($clase, $a->userid)) {
+            throw new regla_exception('no_es_tuyo', 'Ese grupo no es tuyo');
+        }
+        $cm = base::cm_de_clase($cmid, 'bigbluebuttonbn', $clase);
+        $r = $a->como(function() use ($cm, $clase, $a) {
+            return \local_grupomakro_core\external\activity\mark_bbb_attendance_by_playback::execute(
+                (string)$cm->id, (string)$a->userid, (string)$clase->corecourseid);
+        });
+        if ((int)($r['status'] ?? -1) !== 1) {
+            throw new regla_exception('grabacion', preg_replace('/ \([a-z_]+\)$/', '', (string)($r['message'] ?? 'No se pudo marcar la asistencia.')));
+        }
+        return ['cmid' => (int)$cm->id, 'marcada' => true, 'ya' => $r['message'] === 'already_marked'];
+    }
+
+    /**
      * Sala de BigBlueButton «de ahora» del grupo (A281): la que ya abrió (o abre en la próxima hora) y no ha cerrado,
      * la más reciente; si no hay, la próxima que abrirá. Sin salas: regla sin_sala.
      */

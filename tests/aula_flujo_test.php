@@ -577,6 +577,37 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame($antes, $DB->count_records('quiz', ['course' => $this->course->id]));
     }
 
+    /** Ver el mínimo de la clase grabada deja presente a quien la vio, aunque tuviera falta (como en el LXP, 28-dic-2026). */
+    public function test_grabacion_vista_marca_asistencia(): void {
+        global $DB;
+        $gen = $this->getDataGenerator();
+        $t = time() - DAYSECS;
+        $att = $gen->create_module('attendance', ['course' => $this->course->id, 'section' => 1]);
+        $sala = $gen->create_module('bigbluebuttonbn', ['course' => $this->course->id, 'section' => 1, 'openingtime' => $t - 600, 'closingtime' => $t + 7200]);
+        $ses = $DB->insert_record('attendance_sessions', (object)['attendanceid' => $att->id, 'groupid' => $this->clase->groupid, 'sessdate' => $t,
+            'duration' => 7200, 'timemodified' => $t, 'description' => '', 'descriptionformat' => 1, 'statusset' => 0]);
+        $marcar = function(\stdClass $u) use ($sala) {
+            return contenido::grabacion_vista($this->a($u, 'alumno'), (int)$this->clase->id, (int)$sala->cmid);
+        };
+        $this->falla(function() use ($marcar) { $marcar($this->al1); }, 'grabacion'); // Sin asistencia enlazada.
+        $DB->insert_record('gmk_bbb_attendance_relation', (object)['attendancesessionid' => $ses, 'bbbmoduleid' => $sala->cmid, 'bbbid' => $sala->id,
+            'classid' => $this->clase->id, 'attendancemoduleid' => $att->cmid, 'attendanceid' => $att->id]);
+        $this->falla(function() use ($marcar) { $marcar($this->al1); }, 'grabacion'); // Sin grabación.
+        $DB->insert_record('bigbluebuttonbn_recordings', (object)['courseid' => $this->course->id, 'bigbluebuttonbnid' => $sala->id, 'groupid' => 0,
+            'recordingid' => 'abc-1', 'headless' => 0, 'imported' => 0, 'status' => 2, 'timecreated' => $t, 'usermodified' => 2, 'timemodified' => $t]);
+        $estados = $DB->get_records('attendance_statuses', ['attendanceid' => $att->id, 'setnumber' => 0], 'grade DESC');
+        $mejor = reset($estados);
+        $falta = end($estados);
+        $DB->insert_record('attendance_log', (object)['sessionid' => $ses, 'studentid' => $this->al1->id, 'statusid' => $falta->id, 'statusset' => '',
+            'timetaken' => $t, 'takenby' => 0, 'remarks' => '']);
+        $this->assertFalse($marcar($this->al1)['ya']);
+        $this->assertEquals($mejor->id, $DB->get_field('attendance_log', 'statusid', ['sessionid' => $ses, 'studentid' => $this->al1->id]));
+        $this->assertSame(0, $DB->count_records('attendance_log', ['sessionid' => $ses, 'studentid' => $this->al2->id]), 'solo quien la vio');
+        $this->assertTrue($marcar($this->al1)['ya'], 'repetirlo no cambia nada');
+        $this->falla(function() use ($marcar) { $marcar($this->ajeno); }, 'no_es_tuyo');
+        $this->falla(function() use ($marcar) { $marcar($this->doc); }, 'no_es_tuyo');
+    }
+
     public function test_ws_actua_como_usuario_v332(): void {
         $r = \local_grupomakro_core\external\aula\api::mis_grupos($this->doc->id, 'docente');
         $d = json_decode($r['datos'], true);
