@@ -1577,6 +1577,15 @@ $functions = array(
         'ajax'        => true,
         'services'    => [MOODLE_OFFICIAL_MOBILE_SERVICE, 'local_grupomakro_core'],
     ],
+    'local_grupomakro_homologate_course_grade' => [
+        'classname'   => 'local_grupomakro_core\external\student\homologate_course_grade',
+        'methodname'  => 'execute',
+        'description' => 'Apply a homologated grade to a (student, course, plan) triple. The panel calls the class through ajax.php; the v332 (API ISI) needs it as a web service.',
+        'type'        => 'write',
+        'capabilities'  => 'local/grupomakro_core:manage_classes, local/grupomakro_core:manage_homologations',
+        'ajax'        => true,
+        'services'    => ['local_grupomakro_core'],
+    ],
     'local_grupomakro_revert_homologation' => [
         'classname'   => 'local_grupomakro_core\external\student\revert_homologation',
         'methodname'  => 'execute',
