@@ -119,12 +119,91 @@ class module_grading {
         $class = $DB->get_record('gmk_class', ['id' => $classid], '*', MUST_EXIST);
         $items = self::get_items($class);
         if (!empty($items)) {
+            self::ensure_versiones($class, $items);
             return ['created' => false, 'cmid' => (int)($items[0]->cmid ?? 0)];
         }
 
         $name = (string)$DB->get_field('course', 'fullname', ['id' => (int)$class->corecourseid], MUST_EXIST);
+        $result = self::crear_tarea($class, $name);
+
+        if (function_exists('gmk_log')) {
+            gmk_log("INFO: modulo {$classid} sin actividad calificable; creada tarea cmid={$result->coursemodule}");
+        }
+        self::ensure_versiones($class, self::get_items($class));
+        return ['created' => true, 'cmid' => (int)$result->coursemodule];
+    }
+
+    /**
+     * Módulos nuevos de las materias con versiones por carrera (aula\carrera::VERSIONES): crea la que falte, con las
+     * indicaciones y los archivos de la última igual de la materia. Si falla, el módulo sigue con la general y se
+     * vuelve a intentar en la próxima inscripción.
+     */
+    private static function ensure_versiones(\stdClass $class, array $items): void {
+        global $DB;
+        $course = $DB->get_record('course', ['id' => (int)$class->corecourseid], 'id, shortname', MUST_EXIST);
+        $sufijos = \local_grupomakro_core\aula\carrera::VERSIONES[$course->shortname] ?? [];
+        if (!$sufijos || empty($class->is_module) || (int)$class->timecreated < \local_grupomakro_core\aula\carrera::VERSIONES_DESDE) {
+            return;
+        }
+        $nombres = [];
+        foreach ($items as $it) {
+            if ($it->itemmodule === 'assign' && (int)$it->cmid > 0) {
+                $nombres[(int)$it->cmid] = (string)$DB->get_field('assign', 'name', ['id' => (int)$it->iteminstance]);
+            }
+        }
+        // Con más de una tarea ya hay versiones, o el docente armó el módulo a su manera: no se agrega nada.
+        if (count($nombres) !== 1) {
+            return;
+        }
+        foreach ($sufijos as $sufijo) {
+            if (\core_text::strrpos(reset($nombres), $sufijo) !== false) {
+                continue; // solo quedó la versión: no hay general de la que partir
+            }
+            try {
+                $nombre = reset($nombres) . ' ' . $sufijo;
+                $modelo = self::ultima_version((int)$course->id, $sufijo);
+                $result = self::crear_tarea($class, $nombre);
+                if ($modelo) {
+                    self::copiar_indicaciones($modelo, $result);
+                }
+            } catch (\Throwable $e) {
+                gmk_log("ERROR: modulo {$class->id} sin su version '{$sufijo}': " . $e->getMessage());
+            }
+        }
+    }
+
+    /** La última tarea de la materia con ese final de nombre: id, cmid, intro e introformat; null si no hay. */
+    private static function ultima_version(int $courseid, string $sufijo): ?\stdClass {
+        global $DB;
+        $r = $DB->get_records_sql(
+            "SELECT a.id, cm.id AS cmid, a.intro, a.introformat
+               FROM {assign} a
+               JOIN {course_modules} cm ON cm.instance = a.id AND cm.deletioninprogress = 0
+               JOIN {modules} m ON m.id = cm.module AND m.name = 'assign'
+              WHERE a.course = :c AND " . $DB->sql_like('a.name', ':n', false) . "
+           ORDER BY a.id DESC", ['c' => $courseid, 'n' => '% ' . $DB->sql_like_escape($sufijo)], 0, 1);
+        return $r ? reset($r) : null;
+    }
+
+    /** Copia el texto y los archivos que el docente puso en la tarea modelo. */
+    private static function copiar_indicaciones(\stdClass $modelo, \stdClass $nueva): void {
+        global $DB;
+        $DB->update_record('assign', (object)['id' => (int)$nueva->instance, 'intro' => $modelo->intro, 'introformat' => $modelo->introformat]);
+        $de = \context_module::instance((int)$modelo->cmid)->id;
+        $a = \context_module::instance((int)$nueva->coursemodule)->id;
+        $fs = get_file_storage();
+        foreach (['intro', 'introattachment', 'activityattachment'] as $area) {
+            foreach ($fs->get_area_files($de, 'mod_assign', $area, false, 'id', false) as $f) {
+                $fs->create_file_from_storedfile(['contextid' => $a], $f);
+            }
+        }
+    }
+
+    /** Tarea estándar de un módulo: 100 puntos, solo archivos (hasta 20), comentarios, anotación PDF y completado al entregar. */
+    private static function crear_tarea(\stdClass $class, string $name): \stdClass {
+        global $DB;
         $extra = ['allowsubmissionsfromdate' => (int)$class->initdate > 0 ? (int)$class->initdate : 0];
-        $result = local_grupomakro_create_express_activity($classid, 'assign', $name, '', $extra);
+        $result = local_grupomakro_create_express_activity((int)$class->id, 'assign', $name, '', $extra);
         $instance = (int)$result->instance;
 
         // create_express_activity deja vacíos el máximo de archivos (el estudiante
@@ -150,11 +229,7 @@ class module_grading {
             }
         }
         rebuild_course_cache((int)$class->corecourseid, true);
-
-        if (function_exists('gmk_log')) {
-            gmk_log("INFO: modulo {$classid} sin actividad calificable; creada tarea cmid={$result->coursemodule}");
-        }
-        return ['created' => true, 'cmid' => (int)$result->coursemodule];
+        return $result;
     }
 
     /**

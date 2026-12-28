@@ -101,6 +101,7 @@ class contenido {
         $ajenas = self::secciones_ajenas($clase);
         $propia = self::seccion_de_clase($clase);
         $ctx = \context_course::instance($course->id);
+        $otras = $esalumno ? (carrera::ajenas($clase, self::cms_de_clase($clase, 'assign', $a->userid), [$a->userid])[$a->userid] ?? []) : [];
         $secciones = [];
         foreach ($modinfo->get_section_info_all() as $si) {
             if (in_array((int)$si->section, $ajenas, true)) {
@@ -112,7 +113,7 @@ class contenido {
             $items = [];
             foreach ($modinfo->sections[$si->section] ?? [] as $cmid) {
                 $cm = $modinfo->get_cm($cmid);
-                if ($cm->deletioninprogress || in_array($cm->modname, self::OCULTOS, true)) {
+                if ($cm->deletioninprogress || in_array($cm->modname, self::OCULTOS, true) || isset($otras[$cmid])) {
                     continue;
                 }
                 if ($esalumno && !$cm->uservisible && !$cm->is_visible_on_course_page()) {
