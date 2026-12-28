@@ -369,6 +369,22 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame(0, $porid[$this->al2->id]['pruebas']);
     }
 
+    public function test_leccion_de_una_actividad(): void {
+        $doc = $this->a($this->doc);
+        $t = tarea::crear($doc, $this->clase->id, 'Taller', $this->hoy(5));
+        $de = fn() => array_values(array_map(fn($x) => $x->rawname, \core_tag_tag::get_item_tags('core', 'course_modules', $t['cmid'])));
+        contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 3);
+        $this->assertSame(['Leccion 3'], $de());
+        contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 4);
+        $this->assertSame(['Leccion 4'], $de());
+        $this->falla(fn() => contenido::poner_leccion($this->a($this->doc2), $this->clase->id, $t['cmid'], 1), 'no_es_tuyo');
+        $this->falla(fn() => contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 100), 'leccion');
+        $general = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id, 'section' => 0]);
+        $this->falla(fn() => contenido::poner_leccion($doc, $this->clase->id, $general->cmid, 1), 'leccion');
+        contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 0);
+        $this->assertSame([], $de());
+    }
+
     public function test_contenido_como_datos(): void {
         $gen = $this->getDataGenerator();
         $page = $gen->create_module('page', ['course' => $this->course->id, 'section' => 1, 'name' => 'Ley de Boyle',

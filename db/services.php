@@ -2637,6 +2637,13 @@ $functions = array(
         'type' => 'write',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_leccion_poner' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'leccion_poner',
+        'description' => 'Aula v332: pone o quita la leccion (etiqueta de Moodle) de una actividad del grupo; solo su docente',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_tarea_anular' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'tarea_anular',
