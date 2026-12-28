@@ -290,3 +290,4 @@ $plugin->version   = 20261210226;         // H6 R62: delete_class borra tambien 
 $plugin->version   = 20261210227;         // Practica profesional (23-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_academico_cerrar_practica (cierra el modulo de practica desde la v332). Sin tablas.
 $plugin->version   = 20261210230;         // Modulos con IA desde Academico (26-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_aula_modulo_crear, aviso de devuelto a quien dicta la materia y curso para los 46 borradores. Sin tablas.
 $plugin->version   = 20261210240;         // Ficha del alumno en la v332 (28-dic, provisional: H0 asigna el numero al unir): 6 WS local_grupomakro_academico_modulo_* (con o sin factura) y permisos del rol isi_api. Sin tablas.
+$plugin->version   = 20261210260;         // Ficha del alumno (28-dic): declara el WS local_grupomakro_homologate_course_grade, que faltaba en services.php.
