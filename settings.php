@@ -617,6 +617,19 @@ if ($hassiteconfig) {
             PARAM_INT)
         );
 
+        // Automatic class close: nothing closes on its own before this date; the
+        // academic area closes classes by hand from the teachers' reports until then.
+        $settingspage->add(new admin_setting_configtext(
+            'local_grupomakro_core/autoclose_not_before',
+            'Cierre automático de clases: no antes de',
+            'Fecha AAAA-MM-DD. Antes de esa fecha la tarea "Cerrar horarios vencidos" no cierra ninguna clase '
+                . '(se cierran a mano según el reporte de los docentes). Ese día cierra todas las clases ya '
+                . 'terminadas hasta esa fecha; las que terminen después siguen la regla normal de 7 días. '
+                . 'Vacío = solo la regla de 7 días.',
+            '',
+            '/^(\d{4}-\d{2}-\d{2})?$/'
+        ));
+
         // Student app URL used by QR attendance bridge redirections.
         $settingspage->add(new admin_setting_configtext(
             'local_grupomakro_core/student_app_url',

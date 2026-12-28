@@ -33,11 +33,32 @@ class close_expired_schedules extends scheduled_task {
         // Current timestamp
         $now = time();
 
-        // Find classes that have been expired for at least 1 week (7-day grace period before auto-closing).
-        $threshold = $now - (7 * DAYSECS);
-        $sql = "SELECT id, corecourseid FROM {gmk_class} WHERE closed = 0 AND enddate > 0 AND enddate < :threshold";
+        // Before the "no antes de" date nothing closes on its own: the academic area
+        // closes classes by hand from the teachers' reports (2026-VI: 8-ene-2027).
+        $notbefore = self::autoclose_not_before();
+        if ($notbefore > 0 && $now < $notbefore) {
+            mtrace('Automatic close paused until ' . userdate($notbefore, '%Y-%m-%d')
+                . ' (autoclose_not_before); classes are closed by hand until then.');
+            $this->seal_closed_classes();
+            mtrace('Task completed.');
+            return;
+        }
 
-        $expired_classes = $DB->get_records_sql($sql, ['threshold' => $threshold]);
+        // A class is expired once its real end (last day / last session, see
+        // course_grade_resolver::class_effective_end) is 7 days behind, or, on the
+        // "no antes de" date, once it ended on or before that day (a class with a
+        // session that same day closes on the next run, once the session is over).
+        $threshold = $now - (7 * DAYSECS);
+        $candidates = $DB->get_records_sql(
+            "SELECT id, corecourseid, enddate FROM {gmk_class} WHERE closed = 0 AND enddate > 0 AND enddate < :now",
+            ['now' => $now]);
+        $expired_classes = [];
+        foreach ($candidates as $c) {
+            $end = \local_grupomakro_core\course_grade_resolver::class_effective_end($DB, $c);
+            if ($end < $threshold || ($notbefore > 0 && $end < $notbefore + DAYSECS && $end < $now)) {
+                $expired_classes[(int)$c->id] = $c;
+            }
+        }
         $count = count($expired_classes);
 
         if ($count === 0) {
@@ -90,6 +111,19 @@ class close_expired_schedules extends scheduled_task {
         mtrace("Finished. closed=$closed skipped=$skipped errors=$failed of $count."
             . " blocked_by_ungraded=" . count($blocked) . " teachers_notified=$notified.");
         mtrace('Task completed.');
+    }
+
+    /**
+     * Start (00:00, server timezone) of the day set in
+     * local_grupomakro_core/autoclose_not_before (YYYY-MM-DD), or 0 when unset.
+     */
+    public static function autoclose_not_before(): int {
+        $raw = trim((string)get_config('local_grupomakro_core', 'autoclose_not_before'));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+            return 0;
+        }
+        $d = \DateTime::createFromFormat('Y-m-d H:i:s', $raw . ' 00:00:00', \core_date::get_server_timezone_object());
+        return $d ? (int)$d->getTimestamp() : 0;
     }
 
     /**
