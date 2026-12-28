@@ -5412,5 +5412,20 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210230, 'local', 'grupomakro_core');
     }
 
+    // 20261210240 - Ficha del alumno en la v332: 6 WS local_grupomakro_academico_modulo_* y permisos del rol de la API ISI
+    // para homologar, revertir, cargar y quitar modulos. Sin tablas; idempotente (los WS entran al servicio con
+    // despliegue/pruebas/moodle_servicio.php o el paso de produccion equivalente).
+    if ($oldversion < 20261210240) {
+        $rolapi = $DB->get_field('role', 'id', ['shortname' => 'isi_api']);
+        if ($rolapi) {
+            $sysctx = context_system::instance();
+            foreach (['manage_modules', 'manage_classes', 'manage_homologations', 'manageacademicstatus'] as $cap) {
+                assign_capability('local/grupomakro_core:' . $cap, CAP_ALLOW, $rolapi, $sysctx->id, true);
+            }
+            $sysctx->mark_dirty();
+        }
+        upgrade_plugin_savepoint(true, 20261210240, 'local', 'grupomakro_core');
+    }
+
     return true;
 }
