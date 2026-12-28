@@ -284,6 +284,25 @@ class api extends external_api {
         return self::salida();
     }
 
+    // ---- local_grupomakro_aula_leccion_poner: el docente pone o quita la lección de una actividad de su grupo
+    public static function leccion_poner_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, ''),
+            'cmid' => new external_value(PARAM_INT, ''),
+            'leccion' => new external_value(PARAM_INT, 'Número de lección (1-99); 0 = sin lección'),
+        ] + self::comunes());
+    }
+
+    public static function leccion_poner($classid, $cmid, $leccion, $actorid = 0, $rol = ''): array {
+        return self::correr('leccion_poner', ['classid' => $classid, 'cmid' => $cmid, 'leccion' => $leccion, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return contenido::poner_leccion($a, $p["classid"], $p["cmid"], $p["leccion"]);
+        });
+    }
+
+    public static function leccion_poner_returns(): external_single_structure {
+        return self::salida();
+    }
+
     // ---- local_grupomakro_aula_evals_listar: Evaluaciones del grupo
     public static function evals_listar_parameters(): external_function_parameters {
         return new external_function_parameters([

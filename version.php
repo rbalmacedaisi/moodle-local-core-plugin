@@ -294,3 +294,4 @@ $plugin->version   = 20261210250;         // Aula: tareas y evaluaciones automat
 $plugin->version   = 20261210260;         // Ficha del alumno (28-dic): declara el WS local_grupomakro_homologate_course_grade, que faltaba en services.php.
 $plugin->version   = 20261210270;         // Aula (28-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_aula_eval_calificar, el docente califica las preguntas abiertas. Sin tablas.
 $plugin->version   = 20261210290;         // Aula (28-dic, provisional: H0 asigna el numero al unir): cada estudiante con su propio plazo en tareas, evaluaciones y nota (classes/aula/plazo.php). Sin tablas; el numero sube para que Moodle registre la clase nueva.
+$plugin->version   = 20261210300;         // Leccion de cada actividad desde la v332 (28-dic, provisional: H0 asigna el numero al unir): WS local_grupomakro_aula_leccion_poner. Sin tablas.
