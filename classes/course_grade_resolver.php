@@ -1368,7 +1368,8 @@ class course_grade_resolver
             }
             foreach ($latestbykind as $kind => $c) {
                 $gradedat = $gradedatbyclass[(int)$c->id];
-                $finished = !empty($c->closed) || ((int)$c->enddate > 0 && (int)$c->enddate < time());
+                $classend = empty($c->closed) ? self::class_effective_end($DB, $c) : 0;
+                $finished = !empty($c->closed) || ($classend > 0 && $classend < time());
                 // A module is over for this student once their module enrollment is
                 // completed, even while the class stays open for others.
                 if (!$finished && $kind === self::SOURCE_LATEST_MODULE) {
@@ -1441,13 +1442,22 @@ class course_grade_resolver
         $enrolledopen = false;
         if (!empty($memberclassids)) {
             list($oinsql, $oinparams) = $DB->get_in_or_equal(array_values(array_unique($memberclassids)), SQL_PARAMS_NAMED, 'op');
-            $enrolledopen = $DB->record_exists_sql(
-                "SELECT 1 FROM {gmk_class} c
-                  WHERE c.id $oinsql AND c.closed = 0 AND (c.enddate = 0 OR c.enddate > :now)
+            // The end is checked in PHP: a class runs through its last day and its
+            // last session, not just until the 00:00 stored in enddate.
+            $openclasses = $DB->get_records_sql(
+                "SELECT c.id, c.enddate FROM {gmk_class} c
+                  WHERE c.id $oinsql AND c.closed = 0
                     AND (c.is_module = 0 OR EXISTS (
                          SELECT 1 FROM {gmk_module_enrollment} me
                           WHERE me.classid = c.id AND me.userid = :u AND me.status = 'active'))",
-                ['now' => time(), 'u' => $userid] + $oinparams);
+                ['u' => $userid] + $oinparams);
+            foreach ($openclasses as $oc) {
+                $ocend = self::class_effective_end($DB, $oc);
+                if ($ocend === 0 || $ocend > time()) {
+                    $enrolledopen = true;
+                    break;
+                }
+            }
         }
 
         if (!empty($candidates)) {
@@ -1472,6 +1482,32 @@ class course_grade_resolver
                     'classid' => 0, 'is_module' => false, 'finished' => true, 'candidates' => []];
         }
         return $none;
+    }
+
+    /**
+     * Moment a class really ends: the end of its last day (enddate is stored at
+     * 00:00 of that day) or the end of its last session, whichever is later.
+     * Sessions added after the enddate keep the class running (class 9931,
+     * 2026-12-28: enddate 00:00 that day, sessions that afternoon and on 2-ene;
+     * the first grade event of the morning failed 26 students with partial grades).
+     */
+    public static function class_effective_end($DB, \stdClass $class): int
+    {
+        $end = (int)($class->enddate ?? 0);
+        if ($end <= 0) {
+            return 0;
+        }
+        $day = new \DateTime('@' . $end);
+        $day->setTimezone(\core_date::get_server_timezone_object());
+        $day->setTime(23, 59, 59);
+        $end = max($end, (int)$day->getTimestamp());
+        $last = (int)$DB->get_field_sql(
+            "SELECT MAX(s.sessdate + s.duration)
+               FROM {gmk_bbb_attendance_relation} r
+               JOIN {attendance_sessions} s ON s.id = r.attendancesessionid
+              WHERE r.classid = :cid",
+            ['cid' => (int)$class->id]);
+        return max($end, $last);
     }
 
     /**
