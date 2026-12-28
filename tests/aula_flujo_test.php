@@ -245,6 +245,47 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertEquals(91, $notas()[$so]['tareas']);
     }
 
+    /** Ramiro, 28-dic-2026 (tarjeta): los próximos módulos de Informática nacen con la versión de buzos. */
+    public function test_modulo_nuevo_de_informatica_nace_con_buzos(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $curso = (int)$this->course->id;
+        $nombres = fn($s) => array_values($DB->get_records_sql_menu("SELECT cm.id, a.name FROM {course_modules} cm JOIN {assign} a ON a.id = cm.instance
+            JOIN {modules} m ON m.id = cm.module AND m.name = 'assign' WHERE cm.section = ? ORDER BY cm.id", [$s]));
+        $DB->update_record('course', (object)['id' => $curso, 'shortname' => 'INFOA', 'fullname' => 'INFORMÁTICA APLICADA']);
+        $sec = (int)$this->clase->coursesectionid;
+        $DB->update_record('gmk_class', (object)['id' => $cid, 'is_module' => 1, 'timecreated' => \local_grupomakro_core\aula\carrera::VERSIONES_DESDE - 1]);
+
+        // Ya estaba abierto: solo la general, como hasta ahora.
+        module_grading::ensure_activity($cid);
+        module_grading::ensure_activity($cid);
+        $this->assertSame(['INFORMÁTICA APLICADA'], $nombres($sec));
+
+        // El de buzos que ya existía en la materia, con sus indicaciones y su archivo.
+        $modelo = $this->getDataGenerator()->create_module('assign', ['course' => $curso, 'section' => 2, 'name' => 'INFORMÁTICA APLICADA (MÓDULO) PARA BUZOS', 'intro' => 'Haz la bitácora']);
+        get_file_storage()->create_file_from_string(['contextid' => \context_module::instance($modelo->cmid)->id, 'component' => 'mod_assign',
+            'filearea' => 'introattachment', 'itemid' => 0, 'filepath' => '/', 'filename' => 'guia.pdf'], 'x');
+
+        // Módulo nuevo: nace con las dos y no se repiten en la siguiente inscripción.
+        $DB->set_field('gmk_class', 'timecreated', \local_grupomakro_core\aula\carrera::VERSIONES_DESDE + 1, ['id' => $cid]);
+        module_grading::ensure_activity($cid);
+        module_grading::ensure_activity($cid);
+        $this->resetDebugging();
+        $this->assertSame(['INFORMÁTICA APLICADA', 'INFORMÁTICA APLICADA PARA BUZOS'], $nombres($sec));
+        $n = $DB->get_record_sql("SELECT a.id, a.intro, cm.id AS cmid FROM {assign} a JOIN {course_modules} cm ON cm.instance = a.id
+            JOIN {modules} m ON m.id = cm.module AND m.name = 'assign' WHERE a.name = ?", ['INFORMÁTICA APLICADA PARA BUZOS']);
+        $this->assertSame('Haz la bitácora', $n->intro);
+        $this->assertTrue(get_file_storage()->file_exists(\context_module::instance($n->cmid)->id, 'mod_assign', 'introattachment', 0, '/', 'guia.pdf'));
+        $fam = \local_grupomakro_core\aula\carrera::familias([1 => 'INFORMÁTICA APLICADA', 2 => 'INFORMÁTICA APLICADA PARA BUZOS', 3 => 'Taller', 4 => 'Taller de buceo']);
+        $this->assertSame([[1 => [], 2 => ['SSA', 'BUC']]], $fam);
+
+        // Otra materia no cambia.
+        $DB->set_field('course', 'shortname', 'OTRA', ['id' => $curso]);
+        $DB->delete_records('course_modules', ['id' => $n->cmid]);
+        module_grading::ensure_activity($cid);
+        $this->assertSame(['INFORMÁTICA APLICADA'], $nombres($sec));
+    }
+
     /** Las tareas de los módulos solo reciben archivos: no se pide texto, que Moodle no guarda, y el archivo es obligatorio. */
     public function test_tarea_que_solo_recibe_archivos(): void {
         global $DB;

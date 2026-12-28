@@ -4,7 +4,8 @@
 // Módulos con una versión por carrera (Ramiro, 28-dic-2026: «cuando la carrera sea soldadura aparezca el módulo de
 // buzos, cuando sea de otras carreras el que no dice para buzo»). El módulo es una sola clase con dos tareas en su
 // sección: «INFORMÁTICA APLICADA (MÓDULO)» y «INFORMÁTICA APLICADA (MÓDULO) PARA BUZOS». En Moodle nada más que el
-// nombre dice de quién es cada una, y así se reconoce: mismo nombre que la general más la carrera.
+// nombre dice de quién es cada una, y así se reconoce: mismo nombre que la general más «PARA» y la carrera (el «PARA» sobra
+// si la general dice MÓDULO). Los módulos nuevos de las materias de VERSIONES nacen con las dos (module_grading).
 //
 // Manda la carrera del estudiante, no la de la clase, que mezcla carreras. La bandeja del docente repite esta regla en
 // isi-api (src/modulos/aula/carreras.js): si cambia aquí, cambia allá.
@@ -24,6 +25,13 @@ class carrera {
         '/\bTOPOGRAF\w*\b/' => ['TOP'],
         '/\bELECTRIC\w*\b/' => ['ELE'],
     ];
+
+    /**
+     * Materias (shortname del curso) cuyos módulos nuevos nacen con versiones por carrera → cómo termina su nombre.
+     * Ramiro, 28-dic-2026: Informática, desde los próximos módulos; los que ya estaban abiertos quedan como están.
+     */
+    const VERSIONES = ['INFOA' => ['PARA BUZOS']];
+    const VERSIONES_DESDE = 1798493700; // 28-dic-2026 21:35 UTC
 
     /** Plan de Moodle de las carreras que no están en modulos::PLANES_PROG, por si falta la configuración aula_planes_prog. */
     const PLANES = [9 => 'TOP', 10 => 'ODO', 11 => 'ELE'];
@@ -45,7 +53,8 @@ class carrera {
         foreach ($planos as $cmid => $t) {
             $general = null;
             foreach ($planos as $otro => $o) {
-                if ($otro !== $cmid && preg_match('/\bMODULO\b/', $o) && strpos($t, $o . ' ') === 0
+                if ($otro !== $cmid && $o !== '' && strpos($t, $o . ' ') === 0
+                        && (preg_match('/\bMODULO\b/', $o) || strpos($t, $o . ' PARA ') === 0)
                         && ($general === null || strlen($o) > strlen($planos[$general]))) {
                     $general = $otro;
                 }
