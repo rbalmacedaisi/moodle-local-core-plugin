@@ -2728,6 +2728,13 @@ $functions = array(
         'type' => 'read',
         'ajax' => true,
     ],
+    'local_grupomakro_aula_eval_calificar' => [
+        'classname' => 'local_grupomakro_core\\external\\aula\\api',
+        'methodname' => 'eval_calificar',
+        'description' => 'Aula v332: El docente del grupo califica las preguntas abiertas de un intento',
+        'type' => 'write',
+        'ajax' => true,
+    ],
     'local_grupomakro_aula_eval_guardar' => [
         'classname' => 'local_grupomakro_core\\external\\aula\\api',
         'methodname' => 'eval_guardar',
