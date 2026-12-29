@@ -394,6 +394,26 @@ class schedule_board {
                 }
             }
         }
+        // Prelacion pendiente: quien la perdio despues de guardar la propuesta no se puede cargar; sale de los grupos sin
+        // publicar. Los grupos adicionales no se tocan: ahi la excepcion se decidio a mano y quedo anotada.
+        $noprereq = demand_engine::prereq_blocked($demand);
+        foreach ($noprereq ? (array)$saved : [] as $key => $g) {
+            if (!empty($published[$key]) || !empty($g['extra'])) {
+                continue;
+            }
+            $can = function ($u) use ($g, $noprereq) {
+                return !isset($noprereq[(int)$g['courseid'] . '|' . (int)$u]);
+            };
+            $users = array_values(array_filter($g['userids'], $can));
+            $saved[$key]['noprereq'] = count($g['userids']) - count($users);
+            $saved[$key]['userids'] = $users;
+            $saved[$key]['adelantos'] = array_values(array_filter($g['adelantos'] ?? [], $can));
+            if (!$users && $g['userids']) {
+                $dropped[] = ['key' => $key, 'name' => $g['name'], 'jornada' => $g['jornada'],
+                    'reason' => 'todos sus estudiantes tienen prelación pendiente'];
+                unset($saved[$key]);
+            }
+        }
         $byuser = [];
         foreach ($demand['students'] ?? [] as $k => $s) {
             $byuser[(int)$s['userid']][] = $s;
@@ -531,6 +551,7 @@ class schedule_board {
                 'cal' => $calkey, 'weeks' => $weeks, 'sessions' => $sessions, 'parts' => $parts,
                 'published' => (int)($published[$key] ?? 0),
                 'event' => $isevent ? $slot['kind'] : '', 'yields' => $sp ? $sp['yields'] : false,
+                'noprereq' => (int)($g['noprereq'] ?? 0),
                 'extra' => !empty($g['extra']), 'note' => (string)($g['note'] ?? ''), 'planid' => (int)($g['planid'] ?? 0),
                 'byname' => (string)($g['byname'] ?? '')];
         }

@@ -237,6 +237,9 @@ class publisher {
                 'dates' => [], 'classid' => (int)($pub['groups'][$g['key']] ?? 0), 'blocks' => [], 'warnings' => [],
                 'event' => (string)($g['event'] ?? ''), 'yields' => !empty($g['yields']), 'student_conflicts' => [],
                 'extra' => !empty($g['extra']), 'planid' => (int)($g['planid'] ?? 0), 'isolated_plan' => (int)($g['isolated_plan'] ?? 0)];
+            if (!empty($g['noprereq'])) {
+                $row['warnings'][] = $g['noprereq'] . ' estudiante(s) de la propuesta no se cargan: tienen la prelación pendiente.';
+            }
             $rk = (int)$g['courseid'] . '|' . trim((string)$g['jornada']) . '|' . (int)($g['isolated_plan'] ?? 0);
             foreach ($res['exceptions'] as $e) {
                 if ($e['key'] === $rk && in_array($e['mode'], ['cerrar', 'modulo'], true) && !$row['classid']) {
@@ -533,17 +536,30 @@ class publisher {
 
         // Modulos (decididos en la proyeccion) y asignaturas sin horario.
         $modules = [];
+        // Con prelacion pendiente no se carga: ni como modulo ni sin horario.
+        $noprereq = demand_engine::prereq_blocked($res);
+        $can = function ($cid, array $uids) use ($noprereq) {
+            return array_values(array_filter($uids, function ($u) use ($cid, $noprereq) {
+                return !isset($noprereq[(int)$cid . '|' . (int)$u]);
+            }));
+        };
+        $lack = function ($cid, array $uids) use ($can) {
+            $n = count($uids) - count($can($cid, $uids));
+            return $n ? $n . ' no se carga(n): prelación pendiente.' : '';
+        };
         list(, $modend) = self::dates($period, $calendar, '', false);
         foreach (planning_config::exceptions($periodid) as $e) {
             if ($e['mode'] !== 'modulo') {
                 continue;
             }
-            $modules[] = self::module_row('modulo', (int)$e['courseid'], $e['course'], $e['jornada'], $e['userids'], $pub, $modend, $e['note']);
+            $modules[] = self::module_row('modulo', (int)$e['courseid'], $e['course'], $e['jornada'],
+                $can($e['courseid'], $e['userids']), $pub, $modend, trim($e['note'] . ' ' . $lack($e['courseid'], $e['userids'])));
         }
         $unsched = [];
         foreach ($saved['groups'] as $g) {
             if (($g['type'] ?? '') === 'sin_horario') {
-                $unsched[] = self::module_row('sin_horario', (int)$g['courseid'], $g['name'], '', $g['userids'], $pub, $modend, '');
+                $unsched[] = self::module_row('sin_horario', (int)$g['courseid'], $g['name'], '',
+                    $can($g['courseid'], $g['userids']), $pub, $modend, $lack($g['courseid'], $g['userids']));
             }
         }
         $tot = ['listo' => 0, 'bloqueado' => 0, 'publicado' => 0, 'queue' => 0];
@@ -1030,6 +1046,14 @@ class publisher {
                 }, array_values($busy));
                 return ['ok' => false, 'message' => 'Ya están en una salida de esta asignatura: ' . implode(', ', array_slice($names, 0, 5))
                     . (count($names) > 5 ? ' y ' . (count($names) - 5) . ' más' : '') . '.'];
+            }
+            // Con prelacion pendiente no se puede cargar (la pantalla ya no los ofrece; aqui se comprueba con lo vigente).
+            $noprereq = demand_engine::prereq_blocked((new demand_engine($pid))->compute());
+            $lack = array_filter($uids, function ($u) use ($noprereq, $cid) {
+                return isset($noprereq[$cid . '|' . $u]);
+            });
+            if ($lack) {
+                return ['ok' => false, 'message' => count($lack) . ' alumno(s) elegidos tienen la prelación pendiente y no se pueden cargar. Actualice la lista.'];
             }
             $groups[0]['userids'] = $uids;
             return self::publish_intensive(['outing' => 1, 'groups' => $groups] + $d);
