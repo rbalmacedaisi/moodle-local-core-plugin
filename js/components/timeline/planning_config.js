@@ -66,6 +66,32 @@ Vue.component('planning-config', {
                 <div class="tl-cfg-footer"><button class="tl-cfg-btn" :disabled="!rulesDirty || saving" @click="askSave('rules', rules, rulesDiff())">Guardar reglas</button></div>
             </div>
 
+            <!-- CLASES DE LOS SABADOS -->
+            <div v-if="section === 'rules' && sat" class="tl-cfg-card">
+                <div class="tl-cfg-card-head"><div><b>Clases de los sábados</b>
+                    <div class="tl-cfg-help">Cuánto dura cada clase de la jornada Sabatina y qué asignaturas van a primera hora. Guían el acomodo automático
+                    del tablero: no son una restricción, y siempre se puede mover una clase a mano. Lo ya publicado no cambia.</div></div></div>
+                <div v-if="!sat.configured" class="tl-cfg-help mb-2"><b>Aún no se ha guardado:</b> estos son los valores sugeridos y no se aplican hasta guardarlos.</div>
+                <div class="tl-cfg-fields">
+                    <label>Minutos de cada hora de clase<input type="number" min="30" max="60" step="5" class="tl-cfg-input" v-model.number="sat.hour_minutes">
+                        <small>Hora académica de los sábados, en minutos de reloj. De lunes a viernes no cambia.</small></label>
+                    <label>Horas por clase<input type="number" min="0.5" max="8" step="0.5" class="tl-cfg-input" v-model.number="sat.class_hours">
+                        <small>Cada clase dura {{ satMinutes }} minutos<template v-if="satExample">: la primera va de {{ satExample }}</template>.
+                        Las que tienen su propia intensidad en Cargas horarias usan esas horas.</small></label>
+                </div>
+                <label class="tl-cfg-check mt-2"><input type="checkbox" v-model="sat.events"> Usar también esta hora en los seminarios de un solo día que caen en sábado</label>
+                <div class="tl-cfg-sub mt-3">Asignaturas a primera hora</div>
+                <div class="tl-cfg-help mb-2">El acomodo automático las ubica antes que las demás, al empezar la jornada. Si un estudiante ya tiene otra clase
+                    a esa hora, quedan en la siguiente hora libre y el tablero lo avisa. Si la asignatura tiene una franja propia, manda su franja.</div>
+                <div class="tl-cfg-chips mb-2">
+                    <span v-for="id in sat.first_slot" :key="id" class="tl-cfg-chip tl-cfg-chip-on">{{ subjName(id) }}
+                        <button class="tl-proj-unx" @click="sat.first_slot = sat.first_slot.filter(x => x !== id)">×</button></span>
+                    <span v-if="!sat.first_slot.length" class="tl-plan-empty">Ninguna.</span>
+                </div>
+                <subject-picker :careers="careers" :exclude="sat.first_slot" @add="satAdd"></subject-picker>
+                <div class="tl-cfg-footer"><button class="tl-cfg-btn" :disabled="!satDirty || saving" @click="askSave('saturday', satData(), satDiff())">Guardar clases de los sábados</button></div>
+            </div>
+
             <!-- MEZCLA DE CARRERAS -->
             <div v-if="section === 'rules'" class="tl-cfg-card">
                 <div class="tl-cfg-card-head"><div><b>Mezcla de carreras</b>
@@ -195,7 +221,8 @@ Vue.component('planning-config', {
                         </span>
                         <span class="tl-cfg-days" title="Duración de las sesiones de esta jornada. Vacío = la general. Con duración propia se da una sesión por semana hasta la última semana de clase (la siguiente es de reválidas).">
                             <small>Sesión propia (min):</small>
-                            <input type="number" min="30" max="480" step="5" class="tl-cfg-input" style="width:80px" placeholder="general"
+                            <span v-if="j === 'Sabatina' && sat && sat.configured">{{ sched.shiftWindows[j].sessionMinutes }} · se cambia en Reglas de agrupación</span>
+                            <input v-else type="number" min="30" max="480" step="5" class="tl-cfg-input" style="width:80px" placeholder="general"
                                    v-model="sched.shiftWindows[j].sessionMinutes"></span></label>
                     <label>Duración de cada sesión (minutos)<input type="number" min="30" step="5" class="tl-cfg-input" v-model.number="sched.sessionDuration"></label>
                     <label>Receso entre clases (minutos)<input type="number" min="0" step="5" class="tl-cfg-input" v-model.number="sched.intervalMinutes"></label>
@@ -393,6 +420,7 @@ Vue.component('planning-config', {
                 { key: 'holidays', label: 'Festivos', icon: 'mdi-calendar-remove-outline' },
                 { key: 'loads', label: 'Cargas horarias', icon: 'mdi-timer-sand' },
             ],
+            sat: null, satOrig: '',
             periods: [], rules: {}, rulesOrig: {}, sched: null, schedOrig: '', subjPrefs: [], prefMsg: '', prefErr: false, teachers: [],
             dayShort: { 1: 'Lun', 2: 'Mar', 3: 'Mié', 4: 'Jue', 5: 'Vie', 6: 'Sáb' }, classrooms: [], holidays: [], loads: [],
             newHoliday: { date: '', name: '' },
@@ -407,6 +435,14 @@ Vue.component('planning-config', {
         wsUrl() { return window.location.origin + '/webservice/rest/server.php'; },
         visiblePeriods() { return this.periods.filter(p => this.showClosed || p.status === 1); },
         rulesDirty() { return JSON.stringify(this.rules) !== JSON.stringify(this.rulesOrig); },
+        satDirty() { return !!this.sat && (!this.sat.configured || this.satKey() !== this.satOrig); },
+        satMinutes() { return Math.round((Number(this.sat.hour_minutes) || 0) * (Number(this.sat.class_hours) || 0)); },
+        satExample() {
+            const m = /^(\d{1,2}):(\d{2})/.exec((((this.sched || {}).shiftWindows || {}).Sabatina || {}).start || '');
+            if (!m || !this.satMinutes) return '';
+            const a = Number(m[1]) * 60 + Number(m[2]), f = x => Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0');
+            return f(a) + ' a ' + f(a + this.satMinutes);
+        },
         schedDirty() { return this.sched && JSON.stringify(this.sched) !== this.schedOrig; },
         visibleHolidays() {
             const today = Math.floor(Date.now() / 1000) - 86400;
@@ -449,6 +485,9 @@ Vue.component('planning-config', {
                 const d = JSON.parse((await this.ws('local_grupomakro_planning_get_config')).data);
                 this.periods = d.periods.map(p => Object.assign(p, { e: this.periodEdit(p) }));
                 this.rules = Object.assign({}, d.rules); this.rulesOrig = Object.assign({}, d.rules);
+                // Moodle anterior a las reglas de los sabados: no se muestra la seccion.
+                this.sat = d.saturday ? Object.assign({}, d.saturday, { first_slot: (d.saturday.first_slot || []).map(Number) }) : null;
+                this.satOrig = this.sat ? this.satKey() : '';
                 const s = JSON.parse(JSON.stringify(d.scheduler || {}));
                 s.shiftWindows = s.shiftWindows || {};
                 this.jornadas.forEach(j => {
@@ -507,6 +546,22 @@ Vue.component('planning-config', {
         rulesDiff() {
             const L = { min_group: 'Mínimo por grupo', max_group: 'Máximo por grupo', min_load: 'Carga mínima' };
             return Object.keys(L).filter(k => this.rules[k] !== this.rulesOrig[k]).map(k => ({ label: L[k], before: this.rulesOrig[k], after: this.rules[k] }));
+        },
+        satData() {
+            return { hour_minutes: Number(this.sat.hour_minutes), class_hours: Number(this.sat.class_hours), events: !!this.sat.events,
+                first_slot: this.sat.first_slot.slice().sort((a, b) => a - b) };
+        },
+        satKey() { return JSON.stringify(this.satData()); },
+        satAdd(items) { items.forEach(it => { if (!this.sat.first_slot.includes(Number(it.courseid))) this.sat.first_slot.push(Number(it.courseid)); }); },
+        satDiff() {
+            const n = this.satData(), on = this.sat.configured, o = on ? JSON.parse(this.satOrig) : { first_slot: [] }, out = [];
+            const yn = v => v ? 'sí' : 'no';
+            if (o.hour_minutes !== n.hour_minutes) out.push({ label: 'Hora de clase los sábados', before: on ? o.hour_minutes + ' min' : '', after: n.hour_minutes + ' min' });
+            if (o.class_hours !== n.class_hours) out.push({ label: 'Horas por clase', before: on ? o.class_hours : '', after: n.class_hours + ' (' + this.satMinutes + ' min)' });
+            if (!on || o.events !== n.events) out.push({ label: 'También en seminarios de sábado', before: on ? yn(o.events) : '', after: yn(n.events) });
+            n.first_slot.filter(x => !o.first_slot.includes(x)).forEach(x => out.push({ label: 'A primera hora', before: '', after: this.subjName(x) }));
+            o.first_slot.filter(x => !n.first_slot.includes(x)).forEach(x => out.push({ label: 'Deja de ir a primera hora', before: this.subjName(x), after: '' }));
+            return out;
         },
         schedDiff() {
             const o = JSON.parse(this.schedOrig), s = this.sched, out = [];
@@ -749,12 +804,13 @@ Vue.component('planning-config', {
             if (section !== 'scheduler' && this.schedDirty) k.sched = c(this.sched);
             if (section !== 'isolation' && this.isoDirty) k.iso = c(this.iso);
             if (section !== 'rules' && this.rulesDiff().length) k.rules = c(this.rules);
+            if (section !== 'saturday' && this.sat && this.satKey() !== this.satOrig) k.sat = c(this.sat);
             k.periods = this.periods.filter(p => this.periodDirty(p)).map(p => ({ id: p.id, e: c(p.e) }));
             k.prefs = this.subjPrefs.filter(p => p.dirty).map(c);
             return k;
         },
         restoreUnsaved(k) {
-            ['costs', 'flex', 'sched', 'iso', 'rules'].forEach(f => { if (k[f]) this[f] = k[f]; });
+            ['costs', 'flex', 'sched', 'iso', 'rules', 'sat'].forEach(f => { if (k[f]) this[f] = k[f]; });
             (k.periods || []).forEach(x => { const p = this.periods.find(y => y.id === x.id); if (p) p.e = x.e; });
             (k.prefs || []).forEach(x => {
                 const i = this.subjPrefs.findIndex(y => y.courseid === x.courseid && y.planid === x.planid && y.jornada === x.jornada);

@@ -354,7 +354,10 @@ class publisher {
             } else if ($w && ($c['start'] < schedule_board::to_min($w['start']) || $c['end'] > schedule_board::to_min($w['end']))) {
                 $rows[$k]['blocks'][] = 'Fuera de la franja permitida.';
             }
-            if ($rule && $rule['strict'] && $rule['first_slot']) {
+            // Las que van a primera hora por las reglas de los sabados son una guia: no impiden publicar a otra hora.
+            $guide = $rule && $rule['start'] === '' && stripos($r['jornada'], 'sab') === 0
+                && in_array((int)$r['courseid'], (array)($board['config']['saturdayFirst'] ?? []), true);
+            if ($rule && $rule['strict'] && $rule['first_slot'] && !$guide) {
                 $fs = $rule['start'] !== '' ? schedule_board::to_min($rule['start']) : ($w ? schedule_board::to_min($w['start']) : -1);
                 if ($fs >= 0 && $c['start'] !== $fs) {
                     $rows[$k]['blocks'][] = 'La regla de la asignatura pide empezar a primera hora (' . schedule_board::to_hhmm($fs) . ').';

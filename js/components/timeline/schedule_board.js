@@ -337,6 +337,7 @@ Vue.component('schedule-board', {
                             {{ prefInfo.source === 'asignatura' ? 'De la asignatura' : 'De la jornada ' + info.g.jornada }}:
                             {{ prefInfo.days.length ? prefInfo.days.map(d => dayName(d)).join(', ') : 'cualquier día' }}<template v-if="prefInfo.start >= 0">
                             · {{ hhmm(prefInfo.start) }}–{{ hhmm(prefInfo.end) }}</template>
+                            <template v-if="prefInfo.satFirst"> · los sábados, a primera hora si se puede</template>
                             <span v-if="info.conf.some(c => c.type === 'preferencia')" style="color:#B45309"> · esta ficha está fuera de la preferencia</span>
                             <div v-if="prefInfo.source === 'asignatura' && (prefInfo.strict || prefInfo.override || prefInfo.teacherid || prefInfo.parallel.length || prefInfo.raw.times_per_week)" class="tl-sb-rule">
                                 Regla: <template v-if="prefInfo.strict">obligatoria</template><template v-else>preferencia</template>
@@ -1413,10 +1414,12 @@ Vue.component('schedule-board', {
             this.remember();
             const r = this.E.autoPlace(this.S, { all });
             this.tick++;
+            const sat = r.saturday || { total: 0, ok: 0, missed: [] };
             this.lastAction = { text: 'Acomodo automático: ' + r.placed.length + ' ficha(s) ubicadas sin choques'
                 + (r.chained ? ' (' + r.chained + ' encadenadas en secuencia con otras asignaturas cortas)' : '')
                 + (r.densified ? '; ' + r.densified + ' movida(s) para compactar el horario de los estudiantes' : '')
-                + (r.failed.length ? '; ' + r.failed.length + ' sin hora libre (ver detalle).' : '.'), failed: r.failed, error: false };
+                + (sat.total ? '; los sábados, ' + sat.ok + ' de ' + sat.total + ' a primera hora según las reglas' : '')
+                + (r.failed.length ? '; ' + r.failed.length + ' sin hora libre (ver detalle).' : '.'), failed: r.failed.concat(sat.missed), error: false };
         },
         densify() {
             this.remember();
