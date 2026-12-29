@@ -47,6 +47,8 @@ Vue.component('schedule-board', {
                         <span class="tl-sb-dot tl-sb-soft"></span> con avisos o <span class="tl-sb-dot tl-sb-hard"></span> con choques, y dice por qué.</li>
                     <li><b>Docente y aula:</b> haga clic en un grupo y elija en el panel de la derecha (los mejores primero), o use <b>Asignar docentes</b>.
                         Si a un docente le falta la habilidad o la disponibilidad, se puede registrar desde ahí.</li>
+                    <li v-if="modeRequired"><b>Defina la modalidad de cada clase</b> (presencial, virtual o mixta) en su panel, o de varias a la vez con <b>Modalidades</b>.
+                        Las presenciales y mixtas necesitan aula, o marcar que se dan fuera del instituto. Sin estos datos la clase no se publica.</li>
                     <li><b>Resuelva los choques</b> en rojo con las sugerencias del panel. <b>Bloquee</b> lo que ya está decidido para que el acomodo automático no lo mueva.</li>
                     <li><b>Guarde</b> el borrador: queda aparte en el periodo. No se crea ninguna clase todavía.</li>
                 </ol>
@@ -126,6 +128,8 @@ Vue.component('schedule-board', {
                     </v-menu>
                     <button class="tl-cfg-btn tl-cfg-btn-ghost" @click="autoAssign" title="Docente con la habilidad, disponible y libre, el menos cargado; y aula libre que alcance">
                         <v-icon size="14">mdi-account-tie</v-icon> Asignar docentes y aulas</button>
+                    <button v-if="modeRequired" class="tl-cfg-btn tl-cfg-btn-ghost" @click="openModes(false)" title="Definir la modalidad de varias clases a la vez">
+                        <v-icon size="14">mdi-format-list-checks</v-icon> Modalidades</button>
                     <button class="tl-cfg-btn tl-cfg-btn-ghost" @click="teacherDlg.show = true"><v-icon size="14">mdi-account-cog</v-icon> Docentes</button>
                     <button class="tl-cfg-btn tl-cfg-btn-ghost" :disabled="!history.length" @click="undo" title="Deshacer el último cambio"><v-icon size="14">mdi-undo</v-icon></button>
                     <button class="tl-cfg-btn" :class="{ 'tl-sb-dirty': dirty }" :disabled="!dirty || saving" @click="askSave">
@@ -142,6 +146,9 @@ Vue.component('schedule-board', {
                 <span class="tl-sb-chip tl-sb-chip-soft" @click="onlyIssues = !onlyIssues">{{ sum.soft }} con avisos</span>
                 <span class="tl-sb-chip">{{ sum.noTeacher }} sin docente</span>
                 <span class="tl-sb-chip">{{ sum.noRoom }} sin aula</span>
+                <span v-if="modeRequired && !scen.on && sum.incomplete" class="tl-sb-chip tl-sb-chip-hard" @click="openModes(true)"
+                      title="Clases que no se pueden publicar porque les falta la modalidad o el aula. Clic para verlas y completarlas.">
+                    {{ sum.noMode ? sum.noMode + ' sin modalidad' : sum.incomplete + ' con datos por completar' }}</span>
                 <span v-if="onlyIssues" class="tl-sb-chip tl-sb-chip-on" @click="onlyIssues = false">viendo solo con choques/avisos ×</span>
                 <span v-if="disp.total" class="tl-sb-chip" :class="{ 'tl-sb-chip-on': dispOpen }" @click="dispOpen = !dispOpen"
                       title="Qué tan compacto queda el horario proyectado de los estudiantes (días de más y huecos). Clic para ver la gráfica.">
@@ -379,14 +386,17 @@ Vue.component('schedule-board', {
                         <div class="tl-sb-sec-title">Modalidad</div>
                         <select class="tl-cfg-input" style="width:100%" :value="E.modeOf(S, sel)" :disabled="!canEdit || !!info.g.published" @change="setMode(Number($event.target.value))"
                                 :title="info.g.published ? 'Clase ya publicada: la modalidad se cambia en la clase' : 'Aplica a todo el grupo (todas sus partes)'">
+                            <option v-if="modeRequired && !info.g.published" :value="-1">— Elija la modalidad —</option>
                             <option v-for="(m, i) in E.MODES" :key="'m' + i" :value="i">{{ m }}</option>
                         </select>
+                        <div v-if="E.modeOf(S, sel) === -1" class="tl-cfg-help" style="margin-top:2px;color:#B91C1C">Sin definir: la clase no se puede publicar.</div>
                         <div v-if="E.modeOf(S, sel) === 2" class="tl-cfg-help" style="margin-top:2px">Mixta: con aula y sala virtual a la vez.</div>
                     </div>
                     <div class="tl-sb-sec" v-if="E.modeOf(S, sel) !== 1">
                         <div class="tl-sb-sec-title">Aula</div>
-                        <select class="tl-cfg-input" style="width:100%" :value="info.p.roomid" :disabled="!canEdit" @change="setRoom(Number($event.target.value))">
+                        <select class="tl-cfg-input" style="width:100%" :value="E.isOffsite(S, sel) ? -1 : info.p.roomid" :disabled="!canEdit" @change="setRoom(Number($event.target.value))">
                             <option :value="0">Sin aula</option>
+                            <option v-if="modeRequired && !info.g.published" :value="-1">Fuera del instituto (piscina, mar u otro lugar)</option>
                             <option v-for="r in roomOpts" :key="r.id" :value="r.id">{{ r.name }} · {{ r.capacity }} puestos{{ r.busy ? ' · ocupada' : '' }}{{ !r.fits ? ' · chica' : '' }}</option>
                         </select>
                     </div>
@@ -540,12 +550,56 @@ Vue.component('schedule-board', {
                             <tr><td>Con choques</td><td :style="{ color: sum.hard ? '#B91C1C' : '' }"><b>{{ sum.hard }}</b></td></tr>
                             <tr><td>Con avisos</td><td><b>{{ sum.soft }}</b></td></tr>
                             <tr><td>Sin docente / sin aula</td><td><b>{{ sum.noTeacher }}</b> / <b>{{ sum.noRoom }}</b></td></tr>
+                            <tr v-if="modeRequired"><td>Sin modalidad</td><td :style="{ color: sum.noMode ? '#B91C1C' : '' }"><b>{{ sum.noMode }}</b></td></tr>
                         </table>
                         <div v-if="sum.hard" class="tl-cfg-msg tl-cfg-msg-error mt-2">Hay choques: se puede guardar como borrador, pero habrá que resolverlos antes de publicar.</div>
                     </v-card-text>
                     <v-card-actions><v-spacer></v-spacer>
                         <v-btn text @click="saveDlg = false">Cancelar</v-btn>
                         <v-btn color="primary" depressed :loading="saving" @click="save">Guardar borrador</v-btn>
+                    </v-card-actions>
+                </v-card>
+            </v-dialog>
+
+            <!-- modalidad de varias clases a la vez -->
+            <v-dialog v-model="modes.show" max-width="900" scrollable>
+                <v-card>
+                    <v-card-title class="d-flex">
+                        <div><div class="text-subtitle-1 font-weight-bold">Modalidad de las clases de {{ periodName }}</div>
+                            <div class="tl-cfg-help">Ninguna clase es presencial por defecto: marque las clases y elija su modalidad. Las que antes salían como
+                                presenciales sin que nadie las eligiera aparecen sin definir. Las clases ya publicadas no cambian.</div></div>
+                        <v-spacer></v-spacer><v-btn icon @click="modes.show = false"><v-icon>mdi-close</v-icon></v-btn>
+                    </v-card-title>
+                    <v-card-text>
+                        <div class="d-flex mb-2" style="gap:8px;flex-wrap:wrap;align-items:center">
+                            <input v-model="modes.q" class="tl-cfg-input" style="width:200px" placeholder="Buscar asignatura…">
+                            <select v-model="modes.jornada" class="tl-cfg-input" style="width:auto"><option value="">Todas las jornadas</option>
+                                <option v-for="j in jornadas" :key="'mj' + j" :value="j">{{ j }}</option></select>
+                            <label class="tl-cfg-check"><input type="checkbox" v-model="modes.only"> Solo las incompletas ({{ sum.incomplete }})</label>
+                        </div>
+                        <div v-if="canEdit" class="d-flex mb-2" style="gap:6px;flex-wrap:wrap;align-items:center">
+                            <b>{{ modeSel.length }} marcada(s):</b>
+                            <button v-for="(m, i) in E.MODES" :key="'mb' + i" class="tl-cfg-btn tl-cfg-btn-ghost" :disabled="!modeSel.length" @click="applyModes(i)">{{ m }}</button>
+                            <button class="tl-cfg-btn tl-cfg-btn-ghost" :disabled="!modeSel.length" @click="applyModes('offsite')"
+                                    title="Para clases en piscina, mar u otro lugar: no llevan aula">Presencial fuera del instituto</button>
+                        </div>
+                        <table class="tl-cfg-table">
+                            <thead><tr><th><input v-if="canEdit" type="checkbox" aria-label="Marcar todas las que se ven" :checked="!!modeRows.length && modeRows.every(r => modes.sel[r.gkey])"
+                                :disabled="!modeRows.length" @change="markModes($event.target.checked)"></th><th>Asignatura</th><th>Jornada</th><th>Horario</th><th>Modalidad</th><th>Aula</th><th>Falta</th></tr></thead>
+                            <tbody>
+                                <tr v-for="r in modeRows" :key="'mr' + r.gkey">
+                                    <td><input v-if="canEdit" type="checkbox" :aria-label="'Marcar ' + r.name + ' G' + r.number" :checked="!!modes.sel[r.gkey]" @change="$set(modes.sel, r.gkey, $event.target.checked)"></td>
+                                    <td><a href="#" style="color:inherit" @click.prevent="modes.show = false; goTo(r.key)" title="Ver en el tablero">{{ r.name }}</a> <span class="tl-cfg-help">G{{ r.number }} · {{ r.size }} est</span></td>
+                                    <td>{{ r.jornada }}</td><td>{{ r.when }}</td><td>{{ r.mode }}</td><td>{{ r.room }}</td>
+                                    <td style="color:#B91C1C">{{ r.missing.join(' y ') }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div v-if="!modeRows.length" class="tl-plan-empty">{{ modes.only && !sum.incomplete ? 'Todas las clases sin publicar tienen su modalidad y su aula.' : 'Ninguna clase coincide con la búsqueda.' }}</div>
+                    </v-card-text>
+                    <v-card-actions><span class="tl-cfg-help" v-if="dirty">Hay cambios sin guardar.</span><v-spacer></v-spacer>
+                        <v-btn text @click="modes.show = false">Cerrar</v-btn>
+                        <v-btn v-if="canEdit" color="primary" depressed :loading="saving" :disabled="!dirty" @click="modes.show = false; askSave()">Guardar borrador…</v-btn>
                     </v-card-actions>
                 </v-card>
             </v-dialog>
@@ -604,6 +658,12 @@ Vue.component('schedule-board', {
                             </div>
                             <graduation-alerts v-if="pub.plan.graduation" :data="pub.plan.graduation" :period-name="periodName"
                                                note="Revíselo antes de publicar. Es un aviso: no impide publicar."></graduation-alerts>
+                            <div v-if="pubMissing.length" class="tl-cfg-msg tl-cfg-msg-error mb-3"><div>
+                                <div><b>{{ pubMissing.length }} clase(s) no se pueden publicar porque les faltan datos</b>
+                                    <button v-if="canEdit" class="tl-proj-flexbtn" @click="pub.show = false; openModes(true)">Completarlas…</button></div>
+                                <div v-for="g in pubMissing" :key="'pm' + g.key" style="cursor:pointer" @click="pub.show = false; goTo(g.key)" title="Ver en el tablero">
+                                    • {{ g.name }} G{{ g.number }} ({{ g.jornada }}): falta {{ g.missing.map(m => m === 'aula' ? 'el aula' : 'la modalidad').join(' y ') }}</div>
+                            </div></div>
                             <div class="tl-sb-sec-title">Grupos listos ({{ pubReady.length }})
                                 <button class="tl-proj-flexbtn" @click="pubAll(true)">todos</button><button class="tl-proj-flexbtn" @click="pubAll(false)">ninguno</button></div>
                             <table class="tl-cfg-table tl-sb-pubtable">
@@ -613,7 +673,7 @@ Vue.component('schedule-board', {
                                         <td><input type="checkbox" v-model="pub.sel[g.key]"></td>
                                         <td>{{ g.name }} <span class="tl-cfg-help">G{{ g.number }}</span></td><td>{{ g.jornada }}</td>
                                         <td>{{ dayName(g.day) }} {{ hhmm(g.start) }}–{{ hhmm(g.end) }}</td>
-                                        <td>{{ g.teacher || 'Sin docente' }} · {{ g.mode === 1 ? 'virtual' : (g.room || 'sin aula') + (g.mode === 2 ? ' · mixta' : '') }}</td><td>{{ g.size }}</td>
+                                        <td>{{ g.teacher || 'Sin docente' }} · {{ g.mode === 1 ? 'virtual' : (g.offsite ? 'fuera del instituto' : g.room || 'sin aula') + (g.mode === 2 ? ' · mixta' : ' · presencial') }}</td><td>{{ g.size }}</td>
                                         <td class="tl-cfg-help">{{ fmt(g.from) }} – {{ fmt(g.to) }} · {{ (g.dates || []).length }} sesiones</td>
                                         <td class="tl-cfg-help" style="color:#B45309">{{ g.warnings.join(' ') }}</td>
                                     </tr>
@@ -786,6 +846,7 @@ Vue.component('schedule-board', {
                 { id: 'listado', title: 'Listado de horarios', sub: 'Tabla por jornada con fechas, docente, aula y estado' },
                 { id: 'listas', title: 'Listas de clase', sub: 'Cada grupo con sus estudiantes, documento y carrera' }],
             rev: { busy: false },
+            modes: { show: false, q: '', jornada: '', only: true, sel: {} },
             pub: { show: false, loading: false, error: '', plan: null, sel: {}, mods: {}, uns: {}, confirm: false, showBlocked: false, busy: false,
                 running: false, done: 0, total: 0, result: null },
             teacherDlg: { show: false, id: 0, q: '', addSkill: null, msg: '', err: false,
@@ -879,7 +940,31 @@ Vue.component('schedule-board', {
             const pick = J => J ? { compact: J.compact, extraN: J.n - J.extraHist[0], gapN: J.n - J.gapHist[0], gap: J.gap } : { compact: 0, extraN: 0, gapN: 0, gap: 0 };
             return ['Diurna', 'Nocturna', 'Sabatina'].filter(j => real[j] || esc[j]).map(j => ({ j, n: (esc[j] || real[j]).n, real: pick(real[j]), esc: pick(esc[j]) }));
         },
-        sum() { this.tick; return this.S ? this.E.summary(this.S) : { total: 0, placed: 0, hard: 0, soft: 0, noTeacher: 0, noRoom: 0, conflicts: {} }; },
+        sum() { this.tick; return this.S ? this.E.summary(this.S) : { total: 0, placed: 0, hard: 0, soft: 0, noTeacher: 0, noRoom: 0, noMode: 0, incomplete: 0, conflicts: {} }; },
+        modeRequired() { this.tick; return !!(this.S && this.E.modeRequired(this.S)); },
+        // Clases sin publicar (una fila por grupo) para definir su modalidad en bloque.
+        modeRows() {
+            this.tick; // eslint-disable-line no-unused-expressions
+            if (!this.S || !this.modes.show) return [];
+            const miss = {}, seen = {}, q = this.modes.q.trim().toLowerCase();
+            this.E.incomplete(this.S).forEach(g => { miss[g.gkey] = g.missing; });
+            return this.S.order.filter(k => {
+                const g = this.S.groups[k];
+                if (g.published || seen[g.gkey]) return false;
+                seen[g.gkey] = true;
+                return (!this.modes.only || miss[g.gkey]) && (!this.modes.jornada || g.jornada === this.modes.jornada) && (!q || g.name.toLowerCase().includes(q));
+            }).map(k => {
+                const g = this.S.groups[k], sibs = this.S.order.filter(o => this.S.groups[o].gkey === g.gkey);
+                const uniq = a => [...new Set(a)].join(', ');
+                const placed = sibs.map(o => this.S.place[o]).filter(p => this.E.placed(p));
+                const rooms = sibs.map(o => this.S.place[o].roomid).filter(Boolean);
+                const m = this.E.modeOf(this.S, k);
+                return { key: k, gkey: g.gkey, name: g.name, number: g.number, jornada: g.jornada, size: g.size, missing: miss[g.gkey] || [],
+                    when: placed.length ? placed.map(p => this.E.DAYS_SHORT[p.day] + ' ' + this.hhmm(p.start) + '–' + this.hhmm(p.end)).join(', ') : 'sin horario',
+                    mode: this.E.modeLabel(this.S, k), room: m === 1 ? 'no lleva' : (this.E.isOffsite(this.S, k) ? 'fuera del instituto' : uniq(rooms.map(r => (this.S.rooms[r] || { name: 'Aula #' + r }).name)) || 'sin aula') };
+            });
+        },
+        modeSel() { return this.modeRows.filter(r => this.modes.sel[r.gkey]); },
         jStats() {
             const out = {};
             this.jornadas.forEach(j => { out[j] = { total: 0, placed: 0, hard: 0 }; });
@@ -946,7 +1031,7 @@ Vue.component('schedule-board', {
                     line1: (g.published ? '✓ publicada · ' : '') + (g.extra ? '+ adicional · ' : '') + 'G' + g.number + (g.parts > 1 ? ' (' + g.part + '/' + g.parts + ')' : '') + ' · ' + g.size + ' est · '
                         + (partial ? wl.split(' · ')[0] + ' · ' + wl.split(' · ')[1] : this.E.hhmm(p.start) + '–' + this.E.hhmm(p.end)),
                     line2: (p.teacherid ? this.teacherName(p.teacherid) : 'Sin docente') + ' · ' + this.roomMode(k, p.roomid),
-                    title: this.E.MODES[this.E.modeOf(this.S, k)] + ' · ' + g.name + ' (G' + g.number + ')\n' + this.E.hhmm(p.start) + '–' + this.E.hhmm(p.end) + ' · ' + wl + '\n'
+                    title: (this.E.modeOf(this.S, k) === -1 ? 'Modalidad sin definir' : this.E.modeLabel(this.S, k)) + ' · ' + g.name + ' (G' + g.number + ')\n' + this.E.hhmm(p.start) + '–' + this.E.hhmm(p.end) + ' · ' + wl + '\n'
                         + (conf[k] || []).map(c => '• ' + c.msg).join('\n') });
             });
             // Clases ya creadas de esta jornada (o con estudiantes de los grupos de esta jornada).
@@ -1100,6 +1185,7 @@ Vue.component('schedule-board', {
         tSel() { this.tick; return this.S && this.teacherDlg.id ? this.S.teachers[this.teacherDlg.id] : null; },
         tLoad() { this.tick; return this.tSel ? this.E.teacherLoad(this.S, this.tSel.id) : 0; },
         tGroups() { this.tick; return this.tSel ? this.S.order.filter(k => this.S.place[k].teacherid === this.tSel.id) : []; },
+        pubMissing() { return this.pubBlocked.filter(g => (g.missing || []).length); },
         pubReady() { return this.pub.plan ? this.pub.plan.groups.filter(g => g.status === 'listo') : []; },
         pubBlocked() { return this.pub.plan ? this.pub.plan.groups.filter(g => g.status === 'bloqueado') : []; },
         pubKeys() { return this.pubReady.filter(g => this.pub.sel[g.key]).map(g => g.key); },
@@ -1291,7 +1377,7 @@ Vue.component('schedule-board', {
         },
         // ---- cambios (con deshacer) ----
         remember() {
-            this.history.push(JSON.stringify({ place: this.S.place, mode: this.S.mode }));
+            this.history.push(JSON.stringify({ place: this.S.place, mode: this.S.mode, offsite: this.S.offsite }));
             if (this.history.length > 60) this.history.shift();
             this.dirty = true;
         },
@@ -1301,6 +1387,7 @@ Vue.component('schedule-board', {
             const h = JSON.parse(prev);
             this.S.place = h.place || h;
             if (h.mode) this.S.mode = h.mode;
+            if (h.offsite) this.S.offsite = h.offsite;
             this.dirty = true; this.tick++;
         },
         select(k) { this.sel = this.sel === k ? null : k; this.tq = ''; },
@@ -1333,7 +1420,27 @@ Vue.component('schedule-board', {
             sibs.forEach(k => { this.S.place[k] = Object.assign({}, this.S.place[k], { teacherid: id }); });
             this.tick++;
         },
-        setRoom(id) { this.setPlace(this.sel, { roomid: id }); },
+        // -1: se da fuera del instituto, sin aula (vale para todo el grupo).
+        setRoom(id) {
+            if (id === -1) { this.remember(); this.E.setOffsite(this.S, this.sel, true); this.tick++; return; }
+            this.setPlace(this.sel, { roomid: id });
+            this.E.setOffsite(this.S, this.sel, false);
+            this.tick++;
+        },
+        openModes(only) { this.modes = { show: true, q: '', jornada: '', only: !!only && !!this.sum.incomplete, sel: {} }; },
+        markModes(on) { const sel = Object.assign({}, this.modes.sel); this.modeRows.forEach(r => { sel[r.gkey] = on; }); this.modes.sel = sel; },
+        // m: 0, 1, 2, o 'offsite' (presencial fuera del instituto). Un solo paso de deshacer para todas.
+        applyModes(m) {
+            const rows = this.modeSel;
+            if (!this.canEdit || !rows.length) return;
+            this.remember();
+            rows.forEach(r => {
+                this.E.setMode(this.S, r.key, m === 'offsite' ? 0 : m);
+                this.E.setOffsite(this.S, r.key, m === 'offsite');
+            });
+            this.modes.sel = {};
+            this.tick++;
+        },
         // Modalidad del grupo (todas sus partes). Virtual le quita el aula.
         setMode(m) {
             this.remember();
@@ -1343,7 +1450,7 @@ Vue.component('schedule-board', {
         roomMode(k, roomid) {
             const m = this.E.modeOf(this.S, k);
             if (m === 1) return 'virtual';
-            return (roomid ? this.roomName(roomid) : 'sin aula') + (m === 2 ? ' · mixta' : '');
+            return (this.E.isOffsite(this.S, k) ? 'fuera del instituto' : roomid ? this.roomName(roomid) : 'sin aula') + (m === 2 ? ' · mixta' : m === -1 ? ' · sin modalidad' : '');
         },
         // Estudiantes que comparte la ficha con la del choque (grupo del tablero o clase ya creada).
         sharedWith(c) {
@@ -1400,7 +1507,7 @@ Vue.component('schedule-board', {
                 if (s.teacher && !this.info.p.teacherid) patch.teacherid = s.teacher.id;
                 this.setPlace(this.sel, patch);
             } else if (s.kind === 'docente') this.setPlace(this.sel, { teacherid: s.teacherid });
-            else if (s.kind === 'aula') this.setPlace(this.sel, { roomid: s.roomid });
+            else if (s.kind === 'aula') this.setRoom(s.roomid);
             else if (s.kind === 'reparar') {
                 this.remember();
                 const ok = this.E.repair(this.S, this.sel);
