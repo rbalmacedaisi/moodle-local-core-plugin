@@ -36,6 +36,10 @@ Vue.component('schedule-board', {
                     <div v-for="d in board.proposal_changes.changed" :key="'c' + d.name + d.jornada">↻ <b>{{ d.name }}</b> · {{ d.jornada }}: antes {{ d.was }}, hoy {{ d.now }}</div>
                 </div>
             </div>
+            <!-- dentro de una carrera: el tablero es el mismo de todas (v332, tablero por carrera) -->
+            <label v-if="planSet.length" class="tl-cfg-check tl-cfg-help" style="display:flex;padding:4px 10px">
+                <input type="checkbox" v-model="soloCarrera"/>
+                <span>Destacar solo los grupos de esta carrera. El tablero es uno para todas: acomodar, guardar y publicar incluyen a las demás.</span></label>
             <graduation-alerts v-if="board.graduation" :data="board.graduation" :period-name="periodName"
                                note="Es un aviso: no impide ubicar ni publicar los grupos."></graduation-alerts>
             <!-- ayuda -->
@@ -236,7 +240,7 @@ Vue.component('schedule-board', {
                             · {{ g.sessions || '?' }} ses. de {{ g.duration }} min<span v-if="g.long"> · cuatrimestral</span></div>
                         <div class="tl-sb-item-meta">{{ topLevels(g) }}</div>
                     </div>
-                    <div v-if="!unplaced.length" class="tl-plan-empty">Todos los grupos de {{ jornada }} tienen horario.</div>
+                    <div v-if="!unplaced.length" class="tl-plan-empty">Todos los grupos de {{ jornada }}{{ planSet.length && soloCarrera ? ' de esta carrera' : '' }} tienen horario.</div>
                 </div>
 
                 <!-- cuadricula -->
@@ -831,7 +835,7 @@ Vue.component('schedule-board', {
         canEdit: { type: Boolean, default: true },
     },
     data() {
-        return { loading: false, error: '', board: null, tick: 0, jornada: 'Diurna', q: '', tq: '', onlyIssues: false, sel: null, fixedSel: null,
+        return { loading: false, error: '', board: null, tick: 0, jornada: 'Diurna', q: '', tq: '', onlyIssues: false, soloCarrera: true, sel: null, fixedSel: null,
             stu: { show: false, title: '', ids: [], q: '', f: '', courseid: 0, classid: 0 },
             hover: null, failedOpen: false, dirty: false, weekSel: 0, dispOpen: false, dispSel: '',
             scen: { on: false, id: '', name: '', effective: '', saved_at: 0, list: [] },
@@ -1008,6 +1012,12 @@ Vue.component('schedule-board', {
             if (a < 0 || b <= a || b <= this.win.start || a >= this.win.end) return null;
             return { start: Math.max(a, this.win.start), end: Math.min(b, this.win.end) };
         },
+        planSet() { return String(this.planIds || '').split(',').map(Number).filter(Boolean); },
+        // Grupo con estudiantes de la carrera abierta (sin carrera abierta o sin la casilla, todos).
+        esCarrera() {
+            const ps = this.soloCarrera ? this.planSet : [];
+            return g => !ps.length || (g.plans || []).some(p => ps.includes(Number(p)));
+        },
         matchQ() {
             const q = this.q.trim().toLowerCase();
             return (name, tid) => !q || name.toLowerCase().includes(q) || (tid && this.teacherName(tid).toLowerCase().includes(q));
@@ -1024,7 +1034,7 @@ Vue.component('schedule-board', {
                 const sev = this.E.severity(conf[k]);
                 const wl = this.E.weeksLabel(this.S, k, p);
                 const partial = wl && wl.indexOf('todo') !== 0;
-                const dim = (this.onlyIssues && sev === 'ok') || !this.matchQ(g.name, p.teacherid);
+                const dim = (this.onlyIssues && sev === 'ok') || !this.matchQ(g.name, p.teacherid) || !this.esCarrera(g);
                 const span = this.E.weekSpan(this.S, k, p);
                 if (this.weekSel && (this.weekSel - 1 < span.w0 || this.weekSel - 1 > span.w1)) return;
                 out[p.day].push({ id: k, name: g.name, start: p.start, end: p.end, sev, locked: p.locked, dim, span,
@@ -1097,7 +1107,7 @@ Vue.component('schedule-board', {
             this.tick;
             if (!this.S) return [];
             return this.S.order.filter(k => this.S.groups[k].jornada === this.jornada && !this.E.placed(this.S.place[k]))
-                .map(k => this.S.groups[k]).filter(g => this.matchQ(g.name, 0))
+                .map(k => this.S.groups[k]).filter(g => this.matchQ(g.name, 0) && this.esCarrera(g))
                 .sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
         },
         placedSel() { return !!(this.info && this.E.placed(this.info.p)); },
@@ -1341,9 +1351,11 @@ Vue.component('schedule-board', {
         async load() {
             this.loading = true; this.error = '';
             try {
+                // Siempre con todas las carreras, tambien dentro de una: la propuesta y el borrador guardados son del periodo
+                // completo. Con una sola carrera, lo de las demas salia como «ya no abre» y al guardar se perdia su horario.
                 const r = await window.axios.get(window.location.origin + '/webservice/rest/server.php', { params: {
                     wstoken: window.userToken, moodlewsrestformat: 'json', wsfunction: 'local_grupomakro_planning_get_demand',
-                    periodid: this.periodid, planids: this.planIds, board: 1 } });
+                    periodid: this.periodid, planids: '', board: 1 } });
                 if (r.data && r.data.exception) throw new Error(r.data.message || r.data.errorcode);
                 const d = JSON.parse(r.data.data);
                 const b = d.result.board;
