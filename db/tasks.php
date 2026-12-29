@@ -272,4 +272,14 @@ $tasks = [
         'month' => '*',
         'dayofweek' => '*',
     ],
+    [
+        // Homologación automática entre planes (29-dic-2026): Buceo -> Soldadura y las demás reglas activas.
+        'classname' => 'local_grupomakro_core\task\apply_homologation_rules',
+        'blocking' => 0,
+        'minute' => '*/30',
+        'hour' => '*',
+        'day' => '*',
+        'month' => '*',
+        'dayofweek' => '*',
+    ],
 ];
