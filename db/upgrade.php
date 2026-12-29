@@ -5441,5 +5441,19 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210310, 'local', 'grupomakro_core');
     }
 
+    // 20261210330 - Diplomas (Ramiro, 29-dic-2026): WS academico_diploma_emitir y academico_diploma_pdf, numeracion con candado e
+    // indice unico en diploma_number. Si ya hubiera numeros repetidos no se crea el indice y se listan: ningun diploma se toca.
+    if ($oldversion < 20261210330) {
+        $reps = $DB->get_fieldset_sql("SELECT diploma_number FROM {gmk_diploma_generation} GROUP BY diploma_number HAVING COUNT(*) > 1");
+        $table = new xmldb_table('gmk_diploma_generation');
+        $index = new xmldb_index('diploma_number_uix', XMLDB_INDEX_UNIQUE, ['diploma_number']);
+        if ($reps) {
+            mtrace('  diplomas con numero repetido, sin indice unico: ' . implode(', ', $reps));
+        } else if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+        upgrade_plugin_savepoint(true, 20261210330, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

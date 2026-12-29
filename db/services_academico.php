@@ -27,4 +27,7 @@ return [
     'local_grupomakro_academico_modulo_pagada' => ['classname' => 'local_grupomakro_core\\external\\academico\\modulo', 'methodname' => 'pagada', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'Ficha del alumno: marca pagada la solicitud, como el aviso de pago de Odoo'],
     'local_grupomakro_academico_modulo_cancelar' => ['classname' => 'local_grupomakro_core\\external\\academico\\modulo', 'methodname' => 'cancelar', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'Ficha del alumno: cancela una solicitud con pago pendiente'],
     'local_grupomakro_academico_modulo_quitar' => ['classname' => 'local_grupomakro_core\\external\\academico\\modulo', 'methodname' => 'quitar', 'type' => 'write', 'capabilities' => 'local/grupomakro_core:academico_api', 'ajax' => false, 'description' => 'Ficha del alumno: quita al alumno de un módulo sin completar'],
+    // Diplomas desde la v332 (Ramiro, 29-dic-2026).
+    'local_grupomakro_academico_diploma_emitir' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\diploma_emitir', 'type' => 'write', 'description' => 'Genera el diploma de un estudiante que cumplio todos los requisitos, con el consecutivo que sigue'],
+    'local_grupomakro_academico_diploma_pdf' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\diploma_pdf', 'type' => 'read', 'description' => 'PDF de un diploma ya emitido'],
 ];

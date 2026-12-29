@@ -1300,10 +1300,17 @@ public static function list_eligible_graduands(?int $learningplanid = null, stri
      * @param int $templateid
      * @param array $items Array of [userid, learningplanid] pairs.
      * @param int $actorid
+     * @param bool $locked The caller already holds the number lock.
      * @return array Summary with success/errors and IDs.
      */
-public static function generate_diplomas(int $templateid, array $items, int $actorid): array {
+public static function generate_diplomas(int $templateid, array $items, int $actorid, bool $locked = false): array {
         global $DB;
+        if (!$locked) {
+            return self::with_number_lock(function () use ($templateid, $items, $actorid) {
+                return self::generate_diplomas($templateid, $items, $actorid, true);
+            });
+        }
+        $lasterror = '';
         $template = $DB->get_record('gmk_diploma_template', ['id' => $templateid], '*', MUST_EXIST);
         $fields = $DB->get_records('gmk_diploma_tpl_field', ['templateid' => $templateid], 'z_index ASC, id ASC');
         $success = 0;
@@ -1382,7 +1389,7 @@ public static function generate_diplomas(int $templateid, array $items, int $act
                 ];
 
                 // Now insert the generation row (after PDF renders OK).
-                $genid = $DB->insert_record('gmk_diploma_generation', $generation);
+                $genid = self::insert_generation($generation, $bundleid);
                 $filerec->itemid = $genid;
                 $stored = $fs->create_file_from_string($filerec, $pdfbytes);
 
@@ -1417,6 +1424,7 @@ public static function generate_diplomas(int $templateid, array $items, int $act
                 ];
                 $success++;
             } catch (\Throwable $e) {
+                $lasterror = $e->getMessage() . (!empty($e->debuginfo) ? ' ' . $e->debuginfo : '');
                 // Log to error log so admins can debug future failures.
                 debugging(
                     'diploma generate_diplomas failed for user=' . $userid . ' plan=' . $lpid
@@ -1432,7 +1440,7 @@ public static function generate_diplomas(int $templateid, array $items, int $act
                 $errors++;
             }
         }
-        return ['success' => $success, 'errors' => $errors, 'generated' => $generated];
+        return ['success' => $success, 'errors' => $errors, 'generated' => $generated, 'error' => $lasterror];
     }
 
     /**
@@ -1447,8 +1455,13 @@ public static function generate_diplomas(int $templateid, array $items, int $act
      * @param int $actorid
      * @return array{success:int, errors:int, generated:array<int, array<string, mixed>>}
      */
-    public static function generate_course_certificates(int $templateid, array $items, int $actorid): array {
+    public static function generate_course_certificates(int $templateid, array $items, int $actorid, bool $locked = false): array {
         global $DB;
+        if (!$locked) {
+            return self::with_number_lock(function () use ($templateid, $items, $actorid) {
+                return self::generate_course_certificates($templateid, $items, $actorid, true);
+            });
+        }
         $template = $DB->get_record('gmk_diploma_template', ['id' => $templateid], '*', MUST_EXIST);
         $fields = $DB->get_records('gmk_diploma_tpl_field', ['templateid' => $templateid], 'z_index ASC, id ASC');
         $success = 0;
@@ -1495,7 +1508,7 @@ public static function generate_diplomas(int $templateid, array $items, int $act
 
                 $fs = get_file_storage();
                 $filename = 'diploma_' . $templateid . '_' . $userid . '_' . $courseid . '_' . $number . '.pdf';
-                $genid = $DB->insert_record('gmk_diploma_generation', $generation);
+                $genid = self::insert_generation($generation, $bundleid);
                 $filerec = (object)[
                     'contextid' => context_system::instance()->id,
                     'component' => 'local_grupomakro_core',
@@ -1555,25 +1568,8 @@ public static function generate_diplomas(int $templateid, array $items, int $act
      */
     private static function generate_course_diploma_number(stdClass $user, stdClass $course, ?int $bundleid = null): string {
         global $DB;
-        // Bundle path: same logic as generate_diploma_number.
         if ($bundleid) {
-            $attempts = 0;
-            do {
-                $bundle = $DB->get_record('gmk_diploma_bundle', ['id' => $bundleid, 'active' => 1]);
-                if (!$bundle) { break; }
-                $candidate = self::build_bundle_candidate($bundle, (int)$bundle->next_number);
-                if (!$DB->record_exists('gmk_diploma_generation', ['diploma_number' => $candidate])) {
-                    $next = (int)$bundle->next_number + 1;
-                    $DB->set_field('gmk_diploma_bundle', 'next_number', $next,
-                        ['id' => $bundle->id, 'next_number' => $bundle->next_number]);
-                    return $candidate;
-                }
-                $DB->set_field('gmk_diploma_bundle', 'next_number', (int)$bundle->next_number + 1,
-                    ['id' => $bundle->id, 'next_number' => $bundle->next_number]);
-                $attempts++;
-            } while ($attempts < 10);
-            $bundle = $DB->get_record('gmk_diploma_bundle', ['id' => $bundleid]);
-            return $bundle ? self::build_bundle_candidate($bundle, (int)$bundle->next_number) : '';
+            return self::next_bundle_number($bundleid);
         }
 
         $prefix = 'DP';
@@ -2115,19 +2111,16 @@ public static function generate_diplomas(int $templateid, array $items, int $act
      */
     public static function get_generation_pdf(int $generationid): ?array {
         global $DB;
-        $doc = $DB->get_record('gmk_diploma_document', ['generationid' => $generationid], '*', IGNORE_MISSING);
+        $docs = $DB->get_records('gmk_diploma_document', ['generationid' => $generationid], 'version DESC, id DESC', '*', 0, 1);
+        $doc = reset($docs);
         if (!$doc) {
             return null;
         }
-        $fs = get_file_storage();
-        $file = $fs->get_file(
-            context_system::instance()->id,
-            'local_grupomakro_core',
-            self::FILEAREA_DOCUMENT,
-            (int)$doc->fileitemid,
-            '/',
-            (string)$doc->filename
-        );
+        // fileitemid holds the id of the stored file, not its itemid.
+        $file = get_file_storage()->get_file_by_id((int)$doc->fileitemid);
+        if ($file && ($file->get_component() !== 'local_grupomakro_core' || $file->get_filearea() !== self::FILEAREA_DOCUMENT)) {
+            $file = null;
+        }
         if (!$file) {
             return null;
         }
@@ -2152,33 +2145,8 @@ public static function generate_diplomas(int $templateid, array $items, int $act
     private static function generate_diploma_number(stdClass $user, ?stdClass $lp, ?int $bundleid = null): string {
         global $DB;
 
-        // Bundle path: if the template is linked to a consecutive
-        // bundle, use its prefix + next_number, then bump the bundle
-        // counter so the next generation continues from there. The
-        // do/while handles a race where two generations read the same
-        // counter concurrently: both retry with the latest MAX+1.
         if ($bundleid) {
-            $attempts = 0;
-            do {
-                $bundle = $DB->get_record('gmk_diploma_bundle', ['id' => $bundleid, 'active' => 1]);
-                if (!$bundle) { break; }
-                $candidate = self::build_bundle_candidate($bundle, (int)$bundle->next_number);
-                if (!$DB->record_exists('gmk_diploma_generation', ['diploma_number' => $candidate])) {
-                    $next = (int)$bundle->next_number + 1;
-                    $DB->set_field('gmk_diploma_bundle', 'next_number', $next,
-                        ['id' => $bundle->id, 'next_number' => $bundle->next_number]);
-                    return $candidate;
-                }
-                // Race: the candidate already exists; bump locally and
-                // re-read so we converge with whoever won the race.
-                $DB->set_field('gmk_diploma_bundle', 'next_number', $next,
-                    ['id' => $bundle->id, 'next_number' => $bundle->next_number]);
-                $attempts++;
-            } while ($attempts < 10);
-            // Fallback: return whatever the bundle is currently at so
-            // the admin at least sees a number they can edit manually.
-            $bundle = $DB->get_record('gmk_diploma_bundle', ['id' => $bundleid]);
-            return $bundle ? self::build_bundle_candidate($bundle, (int)$bundle->next_number) : '';
+            return self::next_bundle_number($bundleid);
         }
 
         $prefix = 'DP';
@@ -2209,6 +2177,118 @@ public static function generate_diplomas(int $templateid, array $items, int $act
             $attempts++;
         } while ($DB->record_exists('gmk_diploma_generation', ['diploma_number' => $candidate]) && $attempts < 10);
         return $candidate;
+    }
+
+    /**
+     * Next number of a consecutive bundle. Never below the counter nor below the highest number already issued
+     * with the same prefix: the counter alone fell behind the issued diplomas (29-Dec-2026). Call it only inside
+     * with_number_lock(); the counter moves with commit_bundle_number() once the diploma row exists, so a failed
+     * PDF leaves no gap.
+     */
+    private static function next_bundle_number(int $bundleid): string {
+        global $DB;
+        $bundle = $DB->get_record('gmk_diploma_bundle', ['id' => $bundleid, 'active' => 1]);
+        if (!$bundle) {
+            throw new moodle_exception('error', 'local_grupomakro_core', '', null, 'El consecutivo de esta plantilla no existe o está inactivo');
+        }
+        $next = max(1, (int)$bundle->next_number, self::highest_issued($bundle) + 1);
+        return self::build_bundle_candidate($bundle, $next);
+    }
+
+    /** Highest number issued with the bundle prefix (0 if none), whatever its status: a revoked number is not reused. */
+    public static function highest_issued(stdClass $bundle): int {
+        global $DB;
+        $prefix = rtrim((string)($bundle->prefix ?? ''));
+        $sql = "SELECT DISTINCT diploma_number FROM {gmk_diploma_generation} WHERE " . $DB->sql_like('diploma_number', ':p');
+        $max = 0;
+        foreach ($DB->get_fieldset_sql($sql, ['p' => $DB->sql_like_escape($prefix) . '%']) as $number) {
+            $rest = substr((string)$number, strlen($prefix));
+            if ($rest !== '' && ctype_digit($rest)) {
+                $max = max($max, (int)$rest);
+            }
+        }
+        return $max;
+    }
+
+    /** Moves the counter past the number just issued. */
+    private static function commit_bundle_number(?int $bundleid, string $number): void {
+        global $DB;
+        if (!$bundleid || !($bundle = $DB->get_record('gmk_diploma_bundle', ['id' => $bundleid]))) {
+            return;
+        }
+        $rest = substr($number, strlen(rtrim((string)($bundle->prefix ?? ''))));
+        if (ctype_digit($rest) && (int)$rest >= (int)$bundle->next_number) {
+            $DB->set_field('gmk_diploma_bundle', 'next_number', (int)$rest + 1, ['id' => $bundleid]);
+        }
+    }
+
+    /** One diploma at a time: from choosing the number until its row is saved nobody else can take it. */
+    private static function with_number_lock(callable $fn) {
+        $lock = \core\lock\lock_config::get_lock_factory('local_grupomakro_core')->get_lock('diploma_numero', 60);
+        if (!$lock) {
+            throw new moodle_exception('error', 'local_grupomakro_core', '', null, 'Hay otra emisión de diplomas en curso: intenta de nuevo');
+        }
+        try {
+            return $fn();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /** Last check before saving: a repeated or empty number is never stored. */
+    private static function insert_generation(stdClass $generation, ?int $bundleid): int {
+        global $DB;
+        $number = trim((string)$generation->diploma_number);
+        if ($number === '' || $DB->record_exists('gmk_diploma_generation', ['diploma_number' => $number])) {
+            throw new moodle_exception('error', 'local_grupomakro_core', '', null, 'Número de diploma repetido o vacío: ' . $number);
+        }
+        $id = (int)$DB->insert_record('gmk_diploma_generation', $generation);
+        self::commit_bundle_number($bundleid, $number);
+        return $id;
+    }
+
+    /**
+     * Issues the diploma of one student and plan (automatic graduation of the v332). If a valid one exists it is
+     * returned untouched. What the PDF prints must match what was checked against the identity document.
+     *
+     * @param array $expected firstname, lastname, documentnumber
+     * @return array{id:int, numero:string, url:string, existente:bool}
+     */
+    public static function issue_for_student(int $templateid, int $userid, int $planid, array $expected, int $actorid): array {
+        return self::with_number_lock(function () use ($templateid, $userid, $planid, $expected, $actorid) {
+            global $DB;
+            $out = function (stdClass $g, bool $had): array {
+                return ['id' => (int)$g->id, 'numero' => (string)$g->diploma_number, 'url' => (string)$g->verification_url, 'existente' => $had];
+            };
+            $had = $DB->get_records('gmk_diploma_generation',
+                ['userid' => $userid, 'learningplanid' => $planid, 'status' => self::STATUS_GENERATED], 'id DESC', '*', 0, 1);
+            if ($had) {
+                return $out(reset($had), true);
+            }
+            $template = $DB->get_record('gmk_diploma_template', ['id' => $templateid], '*', MUST_EXIST);
+            $user = core_user::get_user($userid, '*', MUST_EXIST);
+            $fail = function (string $m) {
+                throw new moodle_exception('error', 'local_grupomakro_core', '', null, $m);
+            };
+            if (empty($template->active)) {
+                $fail('La plantilla de diploma está inactiva');
+            }
+            if (!$DB->record_exists('local_learning_users', ['userid' => $userid, 'learningplanid' => $planid, 'userrolename' => 'student'])) {
+                $fail('El estudiante no pertenece a ese plan');
+            }
+            $now = ['firstname' => $user->firstname, 'lastname' => $user->lastname,
+                'documentnumber' => self::resolve_user_custom_field($userid, 'documentnumber')];
+            foreach ($now as $k => $v) {
+                if (trim((string)$v) === '' || trim((string)$v) !== trim((string)($expected[$k] ?? ''))) {
+                    $fail('El perfil del estudiante cambió después de la verificación de identidad: ' . $k);
+                }
+            }
+            $r = self::generate_diplomas($templateid, [['userid' => $userid, 'learningplanid' => $planid]], $actorid, true);
+            if (empty($r['generated'])) {
+                $fail('Moodle no pudo generar el diploma: ' . ($r['error'] ?? 'revisar la plantilla'));
+            }
+            return $out($DB->get_record('gmk_diploma_generation', ['id' => $r['generated'][0]['generationid']], '*', MUST_EXIST), false);
+        });
     }
 
     /**

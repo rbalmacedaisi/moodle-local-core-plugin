@@ -1051,6 +1051,7 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="token_uix"         UNIQUE="true"  FIELDS="verification_token"/>
+        <INDEX NAME="diploma_number_uix" UNIQUE="true"  FIELDS="diploma_number"/>
         <INDEX NAME="user_template_idx" UNIQUE="false" FIELDS="userid, templateid"/>
         <INDEX NAME="user_plan_idx"     UNIQUE="false" FIELDS="userid, learningplanid"/>
         <INDEX NAME="status_idx"        UNIQUE="false" FIELDS="status"/>
