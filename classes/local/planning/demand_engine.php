@@ -132,6 +132,28 @@ class demand_engine {
             ? isset($planned[(int)$userid]) : isset($planned[(int)$userid][(int)$planid]);
     }
 
+    /**
+     * Quien no puede cargar una asignatura en el periodo porque le falta aprobar la prelacion (y no esta ya cargado en ella).
+     *
+     * @param array $res resultado de compute()
+     * @return array ["courseid|userid" => prelaciones que le faltan]
+     */
+    public static function prereq_blocked(array $res) {
+        $out = [];
+        $free = [];
+        foreach ($res['demand'] ?? [] as $d) {
+            foreach ($d['students'] as $x) {
+                $k = (int)$d['courseid'] . '|' . (int)($res['students'][$x['key']]['userid'] ?? 0);
+                if ($x['prereq'] === 'no' && empty($x['loaded'])) {
+                    $out[$k] = (array)$x['missing'];
+                } else {
+                    $free[$k] = true;   // en otra carrera si puede cursarla, o ya esta cargado
+                }
+            }
+        }
+        return array_diff_key($out, $free);
+    }
+
     /** Carga minima razonable por bloque (configurable). */
     public static function min_load() {
         $v = (int)get_config('local_grupomakro_core', 'planning_min_load');
