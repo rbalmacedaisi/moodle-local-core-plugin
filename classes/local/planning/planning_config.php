@@ -563,6 +563,72 @@ class planning_config {
         return $v > 0 ? $v : 45;
     }
 
+    /**
+     * Reglas de los sabados (config planning_saturday_rules, JSON; pantalla Reglas de agrupacion):
+     *  - hour_minutes: minutos de reloj de cada hora de clase de la jornada Sabatina (los otros dias se da mas tiempo).
+     *  - class_hours: horas de cada clase. Su producto es la duracion de la sesion de la jornada Sabatina.
+     *  - first_slot: asignaturas que el acomodo automatico pone a primera hora. Es una guia, no una restriccion: si no
+     *    se puede, usa otra hora y lo avisa.
+     *  - events: si los seminarios de un dia que caen en sabado tambien usan esa hora.
+     * Sin guardar ('configured' = false) nada cambia: los valores son solo la sugerencia que muestra la pantalla.
+     *
+     * @return array ['configured', 'hour_minutes', 'class_hours', 'first_slot' => [courseid], 'events' => bool]
+     */
+    public static function saturday() {
+        global $DB;
+        $raw = json_decode((string)get_config('local_grupomakro_core', 'planning_saturday_rules'), true);
+        if (is_array($raw) && !empty($raw['hour_minutes']) && !empty($raw['class_hours'])) {
+            return ['configured' => true, 'hour_minutes' => (int)$raw['hour_minutes'], 'class_hours' => (float)$raw['class_hours'],
+                'first_slot' => array_values(array_map('intval', (array)($raw['first_slot'] ?? []))), 'events' => !empty($raw['events'])];
+        }
+        $w = (array)(((array)(scheduler_settings::get_config()->shiftWindows ?? []))['Sabatina'] ?? []);
+        $hm = self::hour_minutes();
+        $first = [];
+        foreach ($DB->get_records_sql("SELECT DISTINCT c.id, c.fullname FROM {course} c
+                JOIN {local_learning_courses} l ON l.courseid = c.id") as $c) {
+            if (preg_match('/\bINGL[EÉ]S\b/u', self::norm($c->fullname))) {
+                $first[] = (int)$c->id;
+            }
+        }
+        return ['configured' => false, 'hour_minutes' => $hm,
+            'class_hours' => !empty($w['sessionMinutes']) ? round($w['sessionMinutes'] / $hm * 2) / 2 : 2.0,
+            'first_slot' => $first, 'events' => true];
+    }
+
+    /** Guarda las reglas de los sabados y deja la duracion de sesion de la jornada Sabatina igual a su producto. */
+    protected static function save_saturday(array $d) {
+        global $DB;
+        $hm = (int)($d['hour_minutes'] ?? 0);
+        $hours = round((float)($d['class_hours'] ?? 0) * 2) / 2;
+        $mins = (int)round($hm * $hours);
+        if ($hm < 30 || $hm > 60) {
+            return self::fail('Los minutos de cada hora de clase deben estar entre 30 y 60.');
+        }
+        if ($hours <= 0 || $mins < 30 || $mins > 480) {
+            return self::fail('Las horas de cada clase no son válidas: la clase debe durar entre 30 minutos y 8 horas.');
+        }
+        $ids = array_values(array_unique(array_map('intval', (array)($d['first_slot'] ?? []))));
+        foreach ($ids as $cid) {
+            if (!$DB->record_exists('local_learning_courses', ['courseid' => $cid])) {
+                return self::fail('Una de las asignaturas elegidas no pertenece a ninguna carrera.');
+            }
+        }
+        $before = self::saturday();
+        $cfg = json_decode(json_encode(scheduler_settings::get_config()), true) ?: [];
+        if (empty($cfg['shiftWindows']['Sabatina'])) {
+            return self::fail('Falta la franja de la jornada Sabatina en Jornadas y horarios.');
+        }
+        $sesbefore = $cfg['shiftWindows']['Sabatina']['sessionMinutes'] ?? null;
+        $cfg['shiftWindows']['Sabatina']['sessionMinutes'] = $mins;
+        if (!scheduler_settings::save_config($cfg)) {
+            return self::fail('No se pudo guardar la duración de las clases del sábado.');
+        }
+        set_config('planning_saturday_rules', json_encode(['hour_minutes' => $hm, 'class_hours' => $hours, 'first_slot' => $ids,
+            'events' => !empty($d['events'])]), 'local_grupomakro_core');
+        self::backup('sabados', ['antes' => $before + ['sessionMinutes' => $sesbefore], 'despues' => self::saturday()]);
+        return self::ok('Reglas de los sábados guardadas.', self::saturday());
+    }
+
     /** Semanas academicas de clase por bloque (sin festivos); la semana siguiente del bloque es de revalidas. */
     public static function class_weeks() {
         $v = (int)get_config('local_grupomakro_core', 'planning_class_weeks');
@@ -852,6 +918,7 @@ class planning_config {
             'flexible' => ['auto' => $autolist, 'add' => array_keys($flex['add']), 'remove' => array_keys($flex['remove'])],
             'periods' => $periods,
             'rules' => self::rules(),
+            'saturday' => self::saturday(),
             'careers' => $careers,
             'isolation' => ['careers' => $iso['careers'], 'subjects' => $iso['subject_list']],
             'scheduler' => scheduler_settings::get_config(),
@@ -1053,6 +1120,9 @@ class planning_config {
                 self::backup('reglas', ['antes' => $before, 'despues' => self::rules()]);
                 return self::ok('Reglas de agrupación guardadas.', self::rules());
 
+            case 'saturday':
+                return self::save_saturday($data);
+
             case 'scheduler':
                 $cfg = $data['config'] ?? null;
                 if (!is_array($cfg) || empty($cfg['shiftWindows'])) {
@@ -1086,6 +1156,11 @@ class planning_config {
                     if (isset($cfg[$k]) && $cfg[$k] !== '' && !self::is_time($cfg[$k])) {
                         return self::fail("Hora no válida en $k.");
                     }
+                }
+                // La duracion de la sesion de los sabados sale de sus reglas (Reglas de agrupacion).
+                $sat = self::saturday();
+                if ($sat['configured'] && isset($cfg['shiftWindows']['Sabatina'])) {
+                    $cfg['shiftWindows']['Sabatina']['sessionMinutes'] = (int)round($sat['hour_minutes'] * $sat['class_hours']);
                 }
                 $before = scheduler_settings::get_config();
                 // Conserva las claves que esta pantalla no edita y que se guardan por su cuenta (mezcla de carreras y

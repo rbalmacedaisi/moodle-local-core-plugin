@@ -245,8 +245,9 @@
         if (pf && pf.firstSlot) {
             var fs = pf.start >= 0 ? pf.start : w.start;
             if (p.start !== fs) {
-                out.push({ type: pf.strict ? 'regla' : 'preferencia', sev: pf.strict ? 'hard' : 'soft',
-                    msg: 'La regla de la asignatura pide empezar a primera hora (' + E.hhmm(fs) + ').' });
+                var must = pf.strict && !pf.satFirst;
+                out.push({ type: must ? 'regla' : 'preferencia', sev: must ? 'hard' : 'soft', first: true,
+                    msg: (pf.satFirst ? 'Los sábados esta asignatura va de preferencia a primera hora (' : 'La regla de la asignatura pide empezar a primera hora (') + E.hhmm(fs) + ').' });
             }
         }
         if (E.daysFor(s, k).indexOf(p.day) === -1) {
@@ -337,6 +338,19 @@
      * @return null | { days: [1..6], start, end (minutos o -1), source: 'asignatura'|'jornada' }
      */
     E.prefFor = function (s, k) {
+        var pf = basePref(s, k);
+        // Reglas de los sabados: estas asignaturas van a primera hora. Es una guia (nunca choque), tambien si la regla de la
+        // asignatura es obligatoria en lo demas. Si la asignatura tiene franja propia, manda su franja.
+        if (E.satFirst(s, k) && !(pf && pf.start >= 0)) {
+            pf = Object.assign(pf || { days: [], start: -1, end: -1, source: 'sabado' }, { firstSlot: true, satFirst: true });
+        }
+        return pf;
+    };
+    E.satFirst = function (s, k) {
+        var g = s.groups[k];
+        return !!(g && !g.event && /^sab/i.test(g.jornada) && (s.cfg.saturdayFirst || []).map(Number).indexOf(Number(g.courseid)) !== -1);
+    };
+    function basePref(s, k) {
         var g = s.groups[k];
         var spec = function (x) { return (x.jornada ? 2 : 0) + (Number(x.planid) ? 1 : 0); };
         var cands = (s.prefs.subjects || []).filter(function (x) {
@@ -354,7 +368,7 @@
             return { days: w.preferredDays.map(Number), start: -1, end: -1, source: 'jornada' };
         }
         return null;
-    };
+    }
 
     /** Dias posibles de una ficha: los de la regla si su franja vale para todas las jornadas y es obligatoria; si no, los de su jornada. */
     E.daysFor = function (s, k) {
@@ -451,7 +465,7 @@
         var shorts = s.order.filter(function (k) {
             var g = s.groups[k], p = s.place[k];
             var W = blockWeeks(s, k);
-            return !p.locked && !E.placed(p) && g.sessions > 0 && W > 0 && g.sessions < W;
+            return !p.locked && !E.placed(p) && !E.satFirst(s, k) && g.sessions > 0 && W > 0 && g.sessions < W;
         });
         var byJ = {};
         shorts.forEach(function (k) { (byJ[s.groups[k].jornada] = byJ[s.groups[k].jornada] || []).push(k); });
@@ -589,7 +603,7 @@
         var g = s.groups[k];
         var w = E.windowFor(s, k);
         var fpf = E.prefFor(s, k);
-        if (fpf && fpf.firstSlot && fpf.strict) return [fpf.start >= 0 ? fpf.start : w.start];
+        if (fpf && fpf.firstSlot && fpf.strict && !fpf.satFirst) return [fpf.start >= 0 ? fpf.start : w.start];
         dur = dur || g.duration;
         var set = {};
         for (var t = w.start; t + dur <= w.end; t += 30) set[t] = true;
@@ -621,7 +635,8 @@
                     var soft = cs.filter(function (c) { return c.sev === 'soft'; });
                     var studentsHit = hard.filter(function (c) { return c.type === 'estudiantes'; }).reduce(function (a, c) { return a + c.n; }, 0);
                     var pref = soft.filter(function (c) { return c.type === 'preferencia'; }).length;
-                    out.push({ day: day, start: st, end: st + dur, week: wk, conflicts: cs, hard: hard.length, soft: soft.length, pref: pref, studentsHit: studentsHit });
+                    var first = soft.filter(function (c) { return c.first && c.type === 'preferencia'; }).length;
+                    out.push({ day: day, start: st, end: st + dur, week: wk, conflicts: cs, hard: hard.length, soft: soft.length, pref: pref, first: first, studentsHit: studentsHit });
                 }
             });
         });
@@ -998,22 +1013,33 @@
             var p = s.place[k];
             return !p.locked && (!E.placed(p) || opts.all);
         });
+        var mine = todo.slice(), keep0 = {};
         if (opts.all) todo.forEach(function (k) { s.place[k] = { day: 0, start: 0, end: 0, teacherid: 0, roomid: 0, locked: false, week: 0 }; });
-        // Primero las cadenas de asignaturas cortas (ocupan una franja en todas las semanas, como una asignatura completa).
+        mine.forEach(function (k) { keep0[k] = s.place[k].teacherid; });   // docente ya elegido a mano
+        // Antes que nada, las que los sabados van a primera hora: asi encuentran libre esa hora. Las que de todos modos no
+        // pueden (p. ej. sus estudiantes siguen a esa hora en una clase de otro periodo) van en su turno, como las demas.
+        var firsts = todo.filter(function (k) {
+            return E.satFirst(s, k) && E.candidates(s, k, { ignoreTeacher: true, ignoreRoom: true }).some(function (c) { return !c.hard && !c.first; });
+        });
+        var placed = [], failed = [], freeCount = {};
+        sortHard(firsts).forEach(placeOne);
+        todo = todo.filter(function (k) { return firsts.indexOf(k) === -1; });
+        // Luego las cadenas de asignaturas cortas (ocupan una franja en todas las semanas, como una asignatura completa).
         var chained = opts.chains === false ? { chains: [], placed: [] } : E.chainPlace(s);
         todo = todo.filter(function (k) { return chained.placed.indexOf(k) === -1; });
         // Primero los mas dificiles: los que menos ubicaciones libres tienen, los que ocupan mas semanas y los mas grandes.
-        var freeCount = {};
-        todo.forEach(function (k) {
-            freeCount[k] = E.candidates(s, k, { ignoreTeacher: true, ignoreRoom: true }).filter(function (c) { return !c.hard; }).length;
-        });
-        todo.sort(function (a, b) {
-            return freeCount[a] - freeCount[b] || (s.groups[b].sessions || 0) - (s.groups[a].sessions || 0)
-                || s.groups[b].size - s.groups[a].size || a.localeCompare(b);
-        });
-        var placed = [], failed = [];
-        todo.forEach(function (k) {
-            var g = s.groups[k];
+        sortHard(todo).forEach(placeOne);
+        retrySaturday();
+        function sortHard(list) {
+            list.forEach(function (k) {
+                freeCount[k] = E.candidates(s, k, { ignoreTeacher: true, ignoreRoom: true }).filter(function (c) { return !c.hard; }).length;
+            });
+            return list.sort(function (a, b) {
+                return freeCount[a] - freeCount[b] || (s.groups[b].sessions || 0) - (s.groups[a].sessions || 0)
+                    || s.groups[b].size - s.groups[a].size || a.localeCompare(b);
+            });
+        }
+        function placeOne(k) {
             // El docente es de la clase: si otra parte ya lo tiene, se intenta el mismo.
             var rpf = E.prefFor(s, k);
             var keepTeacher = s.place[k].teacherid || (rpf && rpf.teacherid) || siblingTeacher(s, k);
@@ -1037,7 +1063,7 @@
                 var p = { day: c.day, start: c.start, end: c.end, week: c.week, teacherid: keepTeacher, roomid: 0 };
                 var t = keepTeacher ? null : E.bestTeacher(s, k, p, true);
                 var room = E.bestRoom(s, k, p);
-                var score = (c.soft - (c.pref || 0)) * 20 + (c.pref || 0) * 25 - pairBonus(s, k, c) + (keepTeacher || t ? 0 : 15) + (room ? 0 : 10)
+                var score = (c.soft - (c.pref || 0)) * 20 + (c.pref || 0) * 25 + (c.first || 0) * 35 - pairBonus(s, k, c) + (keepTeacher || t ? 0 : 15) + (room ? 0 : 10)
                     + c.week * 0.05 - seqBonus(s, k, Object.assign({}, p, { teacherid: keepTeacher || (t ? t.id : 0) })) + i * 0.001;
                 if (!best || score < best.score) best = { c: c, t: t, room: room, score: score };
             });
@@ -1045,11 +1071,60 @@
                 teacherid: keepTeacher || (best.t ? best.t.id : 0), roomid: best.room ? best.room.id : 0 };
             s.place[k] = np;
             placed.push(k);
-        });
+        }
+        // El sabado es un solo dia y poner antes las de primera hora puede dejar otras sin lugar: se repite el acomodo de ese
+        // dia empezando por las que no cupieron, y se queda con el que deje menos fuera (sin perder ninguna de primera hora).
+        function retrySaturday() {
+            if (!(s.cfg.saturdayFirst || []).length) return;
+            var isSat = function (k) { return /^sab/i.test(s.groups[k].jornada) && !s.groups[k].event && chained.placed.indexOf(k) === -1; };
+            var cards = mine.filter(isSat), prio = [];
+            var firstOut = function () { return failed.filter(function (f) { return E.satFirst(s, f.key); }).length; };
+            for (var i = 0; i < 12; i++) {
+                var out = failed.filter(function (f) { return isSat(f.key); });
+                if (!out.length) return;
+                out.forEach(function (f) { if (prio.indexOf(f.key) === -1) prio.push(f.key); });
+                var was = { place: Object.assign({}, s.place), placed: placed, failed: failed, ok: E.saturdayFirstReport(s).ok, out: firstOut() };
+                cards.forEach(function (k) { s.place[k] = { day: 0, start: 0, end: 0, teacherid: keep0[k] || 0, roomid: 0, locked: false, week: 0 }; });
+                placed = placed.filter(function (k) { return cards.indexOf(k) === -1; });
+                failed = failed.filter(function (f) { return cards.indexOf(f.key) === -1; });
+                var a = cards.filter(function (k) { return firsts.indexOf(k) !== -1; });
+                var b = cards.filter(function (k) { return E.satFirst(s, k) && a.indexOf(k) === -1; });
+                b = b.concat(prio.filter(function (k) { return a.indexOf(k) === -1 && b.indexOf(k) === -1; }));
+                sortHard(a).concat(b).concat(sortHard(cards.filter(function (k) { return a.indexOf(k) === -1 && b.indexOf(k) === -1; }))).forEach(placeOne);
+                if (E.saturdayFirstReport(s).ok < was.ok || firstOut() > was.out || failed.length >= was.failed.length) {
+                    // No mejoro: las que quedaron fuera esta vez pasan al frente en el proximo intento.
+                    failed.forEach(function (f) {
+                        if (!isSat(f.key)) return;
+                        prio = [f.key].concat(prio.filter(function (k) { return k !== f.key; }));
+                    });
+                    s.place = was.place; placed = was.placed; failed = was.failed;
+                }
+            }
+        }
         var compacted = opts.compact === false ? { moved: 0 } : E.compact(s);
         var dense = opts.densify === false ? { moved: 0, gain: 0 } : E.densify(s);
         return { placed: chained.placed.concat(placed), failed: failed, chained: compacted.moved + chained.placed.length,
-            chains: chained.chains, densified: dense.moved };
+            chains: chained.chains, densified: dense.moved, saturday: E.saturdayFirstReport(s) };
+    };
+
+    /**
+     * Como quedaron las asignaturas que los sabados van a primera hora: cuantas lo lograron y, de las demas (ya ubicadas),
+     * que lo impide. Devuelve { total, ok, missed: [{ key, reason }] }.
+     */
+    E.saturdayFirstReport = function (s) {
+        var out = { total: 0, ok: 0, missed: [] };
+        s.order.forEach(function (k) {
+            var p = s.place[k], pf = E.satFirst(s, k) && !s.groups[k].published ? E.prefFor(s, k) : null;
+            if (!pf || !pf.satFirst || !E.placed(p)) return;
+            var fs = E.windowFor(s, k).start;
+            out.total++;
+            if (p.start === fs) { out.ok++; return; }
+            var hard = E.conflicts(s, k, Object.assign({}, p, { start: fs, end: fs + p.end - p.start, roomid: 0 }))
+                .filter(function (c) { return c.sev === 'hard'; });
+            out.missed.push({ key: k, reason: 'quedó a las ' + E.hhmm(p.start) + ' y no a las ' + E.hhmm(fs) + '. '
+                + (hard.length ? hard.map(function (c) { return c.msg; }).join(' ') : 'A primera hora no choca: puede moverla ahí a mano.') });
+        });
+        return out;
     };
 
     /**
@@ -1099,9 +1174,9 @@
                 withs[x.with] = true;
                 return true;
             });
-            return { c: c, movable: movable, withs: Object.keys(withs) };
+            return { c: c, movable: movable, withs: Object.keys(withs), firsts: Object.keys(withs).filter(function (o) { return E.satFirst(s, o); }).length };
         }).filter(function (x) { return x.movable && x.withs.length && x.withs.length <= 2; })
-            .sort(function (a, b) { return a.withs.length - b.withs.length || a.c.soft - b.c.soft; });
+            .sort(function (a, b) { return a.firsts - b.firsts || a.withs.length - b.withs.length || a.c.soft - b.c.soft; });
         for (var i = 0; i < cands.length && i < 40; i++) {
             var saved = JSON.stringify(s.place);
             var c = cands[i].c;

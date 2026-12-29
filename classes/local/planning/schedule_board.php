@@ -335,6 +335,7 @@ class schedule_board {
         $defdur = (int)($cfg->sessionDuration ?? 120) ?: 120;
         $hm = planning_config::hour_minutes();   // minutos por hora academica (45)
         $cfga = json_decode(json_encode($cfg), true);
+        $sat = planning_config::saturday();   // hora de clase de los sabados (45 min) y asignaturas a primera hora
         $special = planning_config::special_subjects();
         $evprefs = [];   // reglas de dia y hora de los seminarios de un dia (no se guardan: salen de su configuracion)
 
@@ -440,7 +441,9 @@ class schedule_board {
             // Las asignaturas cortas usan solo las sesiones que necesitan (se pueden poner seguidas en la misma franja); las
             // que no caben se parten en varias fichas semanales.
             $fixeddur = $h && $h['intensity'] > 0;
-            $dur = $fixeddur ? (int)round($h['intensity'] * 60) : $defdur;
+            // Los sabados la hora de clase es la de sus reglas (45 min); los otros dias, de reloj.
+            $issat = $sat['configured'] && stripos($g['jornada'], 'sab') === 0;
+            $dur = $fixeddur ? (int)round($h['intensity'] * ($issat ? $sat['hour_minutes'] : 60)) : $defdur;
             $dur = max(30, min(480, $dur));
             $evals = max(1, (int)round($weeks / max(1, planning_config::class_weeks())));   // una por bloque
             $cweeks = max(1, $weeks - $evals);   // semanas de contenido (sin las de evaluacion)
@@ -490,6 +493,9 @@ class schedule_board {
             // jueves en la manana para Diurna), con su propio calendario de fechas posibles.
             if ($isevent) {
                 $slot = self::event_slot($sp, $g['jornada'], (int)round($sp['event_hours'] * 60));
+                if ($sat['configured'] && $sat['events'] && $slot['day'] === 6) {
+                    $slot = self::event_slot($sp, $g['jornada'], (int)round($sp['event_hours'] * $sat['hour_minutes']));
+                }
                 $dur = $slot['end'] - $slot['start'];
                 $sessions = 1;
                 $nparts = 1;
@@ -816,6 +822,8 @@ class schedule_board {
                 'lunchStart' => $cfg->lunchStart ?? '', 'lunchEnd' => $cfg->lunchEnd ?? '',
                 'interval' => (int)($cfg->intervalMinutes ?? 30), 'sessionDuration' => $defdur,
                 'classWeeks' => planning_config::class_weeks(),
+                // Guia del acomodo automatico: asignaturas que los sabados van a primera hora (no es restriccion).
+                'saturdayFirst' => $sat['configured'] ? $sat['first_slot'] : [],
             ],
             // Preferencias de dia y hora (no obligatorias): por jornada (shiftWindows[j].preferredDays) y por asignatura.
             'preferences' => ['subjects' => array_merge(planning_config::subject_prefs(), $evprefs)],
