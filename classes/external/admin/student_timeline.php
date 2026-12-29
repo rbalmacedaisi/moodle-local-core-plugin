@@ -724,6 +724,11 @@ class student_timeline extends external_api {
         curl_setopt($ch, CURLOPT_TIMEOUT, 10);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        // El proxy exige la misma clave que las demas consultas de Moodle; sin ella responde 401 y el embudo sale vacio.
+        $apikey = \local_grupomakro_core\local\wdr_manager::odoo_proxy_api_key();
+        if ($apikey !== '') {
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-Api-Key: ' . $apikey]);
+        }
         $raw = curl_exec($ch);
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
