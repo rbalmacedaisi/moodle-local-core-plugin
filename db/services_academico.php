@@ -20,4 +20,7 @@ return [
     'local_grupomakro_academico_quitar_preinscripcion' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\quitar_preinscripcion', 'type' => 'write', 'description' => 'Inscripción anticipada: quita la preinscripción (y con todo, la asignación) en una clase sin aprobar'],
     // Practica profesional <-> Planificacion (Ramiro, 23-dic-2026).
     'local_grupomakro_academico_cerrar_practica' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\cerrar_practica', 'type' => 'write', 'description' => 'Al cerrar la practica en la v332 completa el modulo de practica y deja la nota en gmk_course_progre'],
+    // Diplomas desde la v332 (Ramiro, 29-dic-2026).
+    'local_grupomakro_academico_diploma_emitir' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\diploma_emitir', 'type' => 'write', 'description' => 'Genera el diploma de un estudiante que cumplio todos los requisitos, con el consecutivo que sigue'],
+    'local_grupomakro_academico_diploma_pdf' => $base + ['classname' => 'local_grupomakro_core\\external\\academico\\diploma_pdf', 'type' => 'read', 'description' => 'PDF de un diploma ya emitido'],
 ];
