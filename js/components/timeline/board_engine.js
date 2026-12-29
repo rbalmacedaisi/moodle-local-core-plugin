@@ -58,7 +58,7 @@
         var s = {
             scenario: opts.scenario || null, real: {},
             cfg: board.config || {}, period: board.period || {}, groups: {}, order: [], teachers: {}, rooms: {}, fixed: [],
-            holidays: board.holidays || [], place: {}, mode: {},
+            holidays: board.holidays || [], place: {}, mode: {}, offsite: {},
         };
         s.pad = Math.max(0, Number(s.cfg.interval || 0));
         s.prefs = { subjects: ((board.preferences || {}).subjects || []) };
@@ -89,10 +89,13 @@
         Object.keys(placements || {}).forEach(function (k) {
             if (!s.groups[k]) return;
             // La modalidad es del grupo (todas sus partes): se toma de la ficha y no queda en la ubicacion.
-            var m = Number(placements[k].mode || 0);
-            if (m === 1 || m === 2) s.mode[s.groups[k].gkey] = m;
+            // Sin 'mode' guardado la modalidad esta sin definir: no se supone presencial (Ramiro, 29-dic-2026).
+            var m = placements[k].mode;
+            if (m !== undefined && m !== null && m !== '' && E.MODES[Number(m)]) s.mode[s.groups[k].gkey] = Number(m);
+            if (placements[k].offsite) s.offsite[s.groups[k].gkey] = true;
             var pl = Object.assign({ day: 0, start: 0, end: 0, teacherid: 0, roomid: 0, locked: false, week: 0 }, placements[k]);
             delete pl.mode;
+            delete pl.offsite;
             s.place[k] = pl;
         });
         s.order.forEach(function (k) {
@@ -998,6 +1001,7 @@
         return opts.find(function (o) { return o.skill && !o.busy; }) || null;
     };
     E.bestRoom = function (s, k, p) {
+        if (!E.needsRoom(s, k)) return null;   // virtual o fuera del instituto: el acomodo no le pone aula
         var r = E.roomOptions(s, k, p).find(function (o) { return !o.busy && o.fits; });
         return r || null;
     };
@@ -1342,7 +1346,10 @@
     /** Resumen: grupos ubicados, con choques, sin docente, sin aula. */
     E.summary = function (s) {
         var all = E.allConflicts(s);
-        var r = { total: s.order.length, placed: 0, hard: 0, soft: 0, noTeacher: 0, noRoom: 0, conflicts: all };
+        var r = { total: s.order.length, placed: 0, hard: 0, soft: 0, noTeacher: 0, noRoom: 0, conflicts: all, noMode: 0, incomplete: 0 };
+        var inc = E.incomplete(s);
+        r.incomplete = inc.length;
+        r.noMode = inc.filter(function (g) { return g.missing.indexOf('modalidad') !== -1; }).length;
         s.order.forEach(function (k) {
             var p = s.place[k];
             if (!E.placed(p)) return;
@@ -1351,7 +1358,7 @@
             if (sev === 'hard') r.hard++;
             else if (sev === 'soft') r.soft++;
             if (!p.teacherid) r.noTeacher++;
-            if (!p.roomid) r.noRoom++;
+            if (!p.roomid && E.needsRoom(s, k)) r.noRoom++;
         });
         return r;
     };
@@ -1373,34 +1380,69 @@
     };
 
     /** Ubicaciones listas para guardar (solo las que tienen algo). */
-    /** Modalidad del grupo de la ficha k: 0 presencial (por defecto), 1 virtual, 2 mixta. */
+    /** Modalidad del grupo de la ficha k: 0 presencial, 1 virtual, 2 mixta, -1 sin definir (hay que elegirla para publicar). */
     E.MODES = ['Presencial', 'Virtual', 'Mixta'];
     E.modeOf = function (s, k) {
         var g = s.groups[k];
-        return g ? Number(s.mode[g.gkey] || 0) : 0;
+        if (!g) return -1;
+        var m = s.mode[g.gkey];
+        if (m === undefined || m === null) return g.published || !E.modeRequired(s) ? 0 : -1;   // lo publicado ya tiene su modalidad en la clase
+        return Number(m);
+    };
+    /** El servidor exige la modalidad para publicar (un Moodle sin esta regla no sabe guardar "presencial" y la toma por defecto). */
+    E.modeRequired = function (s) { return !!s.cfg.modeRequired; };
+    E.modeLabel = function (s, k) { return E.MODES[E.modeOf(s, k)] || 'Sin definir'; };
+    /** Presencial o mixta que se da fuera del instituto (piscina, mar, empresa): no lleva aula, y se dice de forma expresa. */
+    E.isOffsite = function (s, k) { var g = s.groups[k]; return !!g && E.modeOf(s, k) !== 1 && !!s.offsite[g.gkey]; };
+    E.needsRoom = function (s, k) { return E.modeOf(s, k) !== 1 && !E.isOffsite(s, k); };
+    E.clearRooms = function (s, gkey) {
+        s.order.forEach(function (o) {
+            if (s.groups[o].gkey === gkey && s.place[o].roomid) s.place[o] = Object.assign({}, s.place[o], { roomid: 0 });
+        });
+    };
+    E.setOffsite = function (s, k, on) {
+        var g = s.groups[k];
+        if (!g) return;
+        if (on) { s.offsite[g.gkey] = true; E.clearRooms(s, g.gkey); } else delete s.offsite[g.gkey];
+    };
+    /**
+     * Grupos sin publicar a los que les falta la modalidad, o el aula que su modalidad necesita. El docente no cuenta:
+     * se puede publicar sin docente y asignarlo despues.
+     * @return [{ key, gkey, name, number, jornada, missing: ['modalidad' | 'aula'] }]
+     */
+    E.incomplete = function (s) {
+        var out = [], by = {};
+        if (!E.modeRequired(s)) return out;
+        s.order.forEach(function (k) {
+            var g = s.groups[k];
+            if (g.published) return;
+            var miss = E.modeOf(s, k) === -1 ? 'modalidad' : (E.needsRoom(s, k) && !s.place[k].roomid ? 'aula' : '');
+            if (!miss) return;
+            if (!by[g.gkey]) out.push(by[g.gkey] = { key: k, gkey: g.gkey, name: g.name, number: g.number, jornada: g.jornada, missing: [] });
+            if (by[g.gkey].missing.indexOf(miss) === -1) by[g.gkey].missing.push(miss);
+        });
+        return out;
     };
     /** Cambia la modalidad de todo el grupo de la ficha k; virtual le quita el aula a todas sus partes. */
     E.setMode = function (s, k, m) {
         var g = s.groups[k];
         if (!g) return;
-        m = Number(m) || 0;
-        if (m === 1 || m === 2) s.mode[g.gkey] = m; else delete s.mode[g.gkey];
-        if (m === 1) {
-            s.order.forEach(function (o) {
-                if (s.groups[o].gkey === g.gkey && s.place[o].roomid) s.place[o] = Object.assign({}, s.place[o], { roomid: 0 });
-            });
-        }
+        m = Number(m);
+        if (E.MODES[m]) s.mode[g.gkey] = m; else delete s.mode[g.gkey];
+        if (m === 1) { delete s.offsite[g.gkey]; E.clearRooms(s, g.gkey); }
     };
 
     E.serialize = function (s) {
         var out = {};
         s.order.forEach(function (k) {
-            var p = s.place[k], m = E.modeOf(s, k);
-            if (E.placed(p) || p.teacherid || p.roomid || m) {
+            var p = s.place[k], m = E.modeOf(s, k), off = E.isOffsite(s, k);
+            var keep = E.modeRequired(s) ? m >= 0 : m > 0;   // presencial tambien se guarda: es una eleccion
+            if (E.placed(p) || p.teacherid || p.roomid || keep || off) {
                 out[k] = { day: E.placed(p) ? p.day : 0, start: E.placed(p) ? p.start : 0, end: E.placed(p) ? p.end : 0,
                     teacherid: p.teacherid || 0, roomid: m === 1 ? 0 : (p.roomid || 0), locked: !!p.locked, week: E.placed(p) ? (p.week || 0) : 0,
                     sessions: s.groups[k].sessions || 0 };
-                if (m) out[k].mode = m;
+                if (keep) out[k].mode = m;
+                if (off) out[k].offsite = true;
             }
         });
         return out;
