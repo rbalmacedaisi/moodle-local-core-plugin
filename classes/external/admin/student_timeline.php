@@ -90,7 +90,9 @@ class student_timeline extends external_api {
     protected static function student_rows($planid = 0) {
         global $DB;
         return $DB->get_records_sql(
-            "SELECT lu.id, lu.userid, lu.learningplanid, lu.status, lu.currentperiodid, lu.currentsubperiodid, i.data AS intake_period
+            "SELECT lu.id, lu.userid, lu.learningplanid, lu.status, lu.currentperiodid, lu.currentsubperiodid, i.data AS intake_period,
+                    (SELECT COUNT(1) FROM {gmk_diploma_generation} d WHERE d.userid = lu.userid AND d.learningplanid = lu.learningplanid
+                        AND COALESCE(d.courseid, 0) = 0 AND d.status = 'generated') AS diploma
                FROM {local_learning_users} lu
                JOIN {user} u ON u.id = lu.userid AND u.deleted = 0
           LEFT JOIN {user_info_field} f ON f.shortname = 'periodo_ingreso'
@@ -102,14 +104,15 @@ class student_timeline extends external_api {
     }
 
     /**
-     * Situacion de una inscripcion: activo (el mismo criterio de la proyeccion), graduado (egreso o se graduo) o fuera
-     * (suspendido, retirado, inactivo, aplazado, desertor, o activo sin clases).
+     * Situacion de una inscripcion: activo (el mismo criterio de la proyeccion), graduado (egreso, se graduo o ya tiene
+     * el diploma del programa aunque su inscripcion siga con otro estado) o fuera (suspendido, retirado, inactivo, aplazado, desertor, o activo sin clases).
      */
     protected static function situation($planned, $lu) {
         if (demand_engine::counts_as_active($planned, $lu->userid, $lu->learningplanid, $lu->status)) {
             return 'activo';
         }
-        return in_array(\core_text::strtolower(trim((string)$lu->status)), ['graduado', 'egresado'], true) ? 'graduado' : 'fuera';
+        return !empty($lu->diploma) || in_array(\core_text::strtolower(trim((string)$lu->status)), ['graduado', 'egresado'], true)
+            ? 'graduado' : 'fuera';
     }
 
     public static function get_careers_list_returns() {
