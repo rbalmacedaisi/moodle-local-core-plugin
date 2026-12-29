@@ -39,6 +39,29 @@ class publisher {
     const MODES = [0 => 'Presencial', 1 => 'Virtual', 2 => 'Mixta'];
     const DAYKEY = [1 => 'Lunes', 2 => 'Martes', 3 => 'Miercoles', 4 => 'Jueves', 5 => 'Viernes', 6 => 'Sabado', 7 => 'Domingo'];
 
+    /** Modalidad elegida en una ficha: 0, 1 o 2; null si no se definio. Nunca se supone presencial (Ramiro, 29-dic-2026). */
+    public static function mode_of($it) {
+        $m = is_array($it) ? ($it['mode'] ?? null) : null;
+        return is_numeric($m) && isset(self::MODES[(int)$m]) ? (int)$m : null;
+    }
+
+    /**
+     * Lo que le falta a una clase para publicarse: su modalidad, y el aula si es presencial o mixta (salvo que se marque
+     * que se da fuera del instituto). El docente no: se puede publicar sin docente y asignarlo despues.
+     *
+     * @return array [] o alguno de 'modalidad', 'aula'
+     */
+    public static function missing($mode, $offsite, array $roomids) {
+        if ($mode === null) {
+            return ['modalidad'];
+        }
+        return $mode !== 1 && !$offsite && in_array(0, array_map('intval', $roomids), true) ? ['aula'] : [];
+    }
+
+    /** Texto de lo que falta, para la pantalla y los mensajes. */
+    const MISSING = ['modalidad' => 'Falta definir la modalidad (presencial, virtual o mixta).',
+        'aula' => 'Falta el aula (o marcar que se da fuera del instituto).'];
+
     /** Tiempo maximo de trabajo por llamada (el servidor corta las peticiones a los 120 s). */
     const TIME_BUDGET = 70;
 
@@ -240,11 +263,17 @@ class publisher {
                 $row['warnings'][] = 'Se había publicado como clase ' . $row['classid'] . ' pero esa clase ya no existe (fue borrada); no se vuelve a crear sola.';
             }
             $tids = [];
-            // Modalidad del grupo (0 presencial, 1 virtual, 2 mixta): la de su primera ficha (el tablero la pone igual en todas).
-            $gmode = (int)($draft['items'][$g['parts'][0]['key']]['mode'] ?? 0);
-            $gmode = in_array($gmode, [1, 2], true) ? $gmode : 0;
+            // Modalidad del grupo (0 presencial, 1 virtual, 2 mixta): la de sus fichas (el tablero la pone igual en todas). null = sin definir.
+            $gmode = null;
+            $offsite = false;
+            foreach ($g['parts'] as $pt) {
+                $gmode = $gmode ?? self::mode_of($draft['items'][$pt['key']] ?? null);
+                $offsite = $offsite || !empty($draft['items'][$pt['key']]['offsite']);
+            }
+            $offsite = $offsite && $gmode !== 1;
             $row['mode'] = $gmode;
-            $row['modelabel'] = self::MODES[$gmode];
+            $row['modelabel'] = $gmode === null ? 'Sin definir' : self::MODES[$gmode];
+            $row['offsite'] = $offsite;
             foreach ($g['parts'] as $pi => $pt) {
                 $it = $draft['items'][$pt['key']] ?? null;
                 $day = (int)($it['day'] ?? 0);
@@ -257,7 +286,7 @@ class publisher {
                 }
                 $card = ['key' => $pt['key'], 'part' => $pi + 1, 'parts' => count($g['parts']), 'day' => $day,
                     'start' => (int)($it['start'] ?? 0), 'end' => (int)($it['end'] ?? 0), 'week' => $week, 'sessions' => $nses,
-                    'teacherid' => (int)($it['teacherid'] ?? 0), 'roomid' => $gmode === 1 ? 0 : (int)($it['roomid'] ?? 0), 'dates' => $dates];
+                    'teacherid' => (int)($it['teacherid'] ?? 0), 'roomid' => $gmode === 1 || $offsite ? 0 : (int)($it['roomid'] ?? 0), 'dates' => $dates];
                 if (!$day) {
                     $row['blocks'][] = (count($g['parts']) > 1 ? 'La parte ' . ($pi + 1) . ' no tiene' : 'No tiene') . ' horario en el tablero.';
                 } else if ($nses > 0 && count($dates) < $nses) {
@@ -280,6 +309,10 @@ class publisher {
                 }
                 $row['cards'][] = $card;
                 $cards[] = ['row' => $g['key'], 'card' => $card];
+            }
+            $row['missing'] = $row['classid'] ? [] : self::missing($gmode, $offsite, array_column($row['cards'], 'roomid'));
+            foreach ($row['missing'] as $m) {
+                $row['blocks'][] = self::MISSING[$m];
             }
             if (count($tids) > 1) {
                 $row['blocks'][] = 'Las partes de la asignatura tienen docentes distintos: debe ser el mismo docente.';
@@ -354,7 +387,10 @@ class publisher {
             } else if ($w && ($c['start'] < schedule_board::to_min($w['start']) || $c['end'] > schedule_board::to_min($w['end']))) {
                 $rows[$k]['blocks'][] = 'Fuera de la franja permitida.';
             }
-            if ($rule && $rule['strict'] && $rule['first_slot']) {
+            // Las que van a primera hora por las reglas de los sabados son una guia: no impiden publicar a otra hora.
+            $guide = $rule && $rule['start'] === '' && stripos($r['jornada'], 'sab') === 0
+                && in_array((int)$r['courseid'], (array)($board['config']['saturdayFirst'] ?? []), true);
+            if ($rule && $rule['strict'] && $rule['first_slot'] && !$guide) {
                 $fs = $rule['start'] !== '' ? schedule_board::to_min($rule['start']) : ($w ? schedule_board::to_min($w['start']) : -1);
                 if ($fs >= 0 && $c['start'] !== $fs) {
                     $rows[$k]['blocks'][] = 'La regla de la asignatura pide empezar a primera hora (' . schedule_board::to_hhmm($fs) . ').';
@@ -441,8 +477,10 @@ class publisher {
             foreach ($r['cards'] as $c) {
                 if ($r['mode'] === 1) {
                     // virtual: no lleva aula
+                } else if ($r['offsite']) {
+                    $rows[$k]['warnings'][] = 'Se da fuera del instituto: sin aula.';
                 } else if (!$c['roomid']) {
-                    $rows[$k]['warnings'][] = 'Sin aula.';
+                    // sin aula: ya esta en lo que falta para publicar
                 } else if (isset($rooms[$c['roomid']]) && $rooms[$c['roomid']]['capacity'] < $r['size']) {
                     $rows[$k]['warnings'][] = 'El aula es chica para el grupo.';
                 }
@@ -849,8 +887,11 @@ class publisher {
         }
         $c = new \stdClass();
         $c->name = $course->fullname;
-        // Modalidad elegida en el tablero (por defecto presencial). Virtual: sin aula.
-        $mode = in_array((int)($g['mode'] ?? 0), [1, 2], true) ? (int)$g['mode'] : 0;
+        // Modalidad elegida en el tablero (obligatoria). Virtual: sin aula.
+        $mode = self::mode_of($g);
+        if ($mode === null) {
+            throw new \moodle_exception('Falta definir la modalidad de la clase.');
+        }
         $c->type = $mode;
         $c->typelabel = self::MODES[$mode];
         if ($mode === 1) {
@@ -1089,7 +1130,12 @@ class publisher {
             }
             $starts = array_column($cards, 'start');
             $ends = array_column($cards, 'end');
-            $mode = in_array((int)($g['mode'] ?? 0), [1, 2], true) ? (int)$g['mode'] : 0;
+            $mode = self::mode_of($g);
+            // La salida al mar siempre es presencial y fuera del instituto.
+            $lack = self::missing($mode, !empty($g['offsite']) || !empty($d['outing']), [$roomid]);
+            if ($lack) {
+                return ['ok' => false, 'message' => $cname . ': ' . self::MISSING[$lack[0]]];
+            }
             $norm[] = ['key' => 'int-' . $planid . '-' . $cid . '-' . $dates[0], 'courseid' => $cid, 'name' => $cname,
                 'userids' => $userids, 'start' => min($starts), 'end' => max($ends), 'cards' => $cards, 'dates' => $dates,
                 'levels' => [], 'plans' => [$planid], 'planid' => $planid, 'teacherid' => $teacherid, 'roomid' => $roomid,

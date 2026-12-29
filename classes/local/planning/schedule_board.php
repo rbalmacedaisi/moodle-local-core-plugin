@@ -335,6 +335,7 @@ class schedule_board {
         $defdur = (int)($cfg->sessionDuration ?? 120) ?: 120;
         $hm = planning_config::hour_minutes();   // minutos por hora academica (45)
         $cfga = json_decode(json_encode($cfg), true);
+        $sat = planning_config::saturday();   // hora de clase de los sabados (45 min) y asignaturas a primera hora
         $special = planning_config::special_subjects();
         $evprefs = [];   // reglas de dia y hora de los seminarios de un dia (no se guardan: salen de su configuracion)
 
@@ -440,7 +441,9 @@ class schedule_board {
             // Las asignaturas cortas usan solo las sesiones que necesitan (se pueden poner seguidas en la misma franja); las
             // que no caben se parten en varias fichas semanales.
             $fixeddur = $h && $h['intensity'] > 0;
-            $dur = $fixeddur ? (int)round($h['intensity'] * 60) : $defdur;
+            // Los sabados la hora de clase es la de sus reglas (45 min); los otros dias, de reloj.
+            $issat = $sat['configured'] && stripos($g['jornada'], 'sab') === 0;
+            $dur = $fixeddur ? (int)round($h['intensity'] * ($issat ? $sat['hour_minutes'] : 60)) : $defdur;
             $dur = max(30, min(480, $dur));
             $evals = max(1, (int)round($weeks / max(1, planning_config::class_weeks())));   // una por bloque
             $cweeks = max(1, $weeks - $evals);   // semanas de contenido (sin las de evaluacion)
@@ -490,6 +493,9 @@ class schedule_board {
             // jueves en la manana para Diurna), con su propio calendario de fechas posibles.
             if ($isevent) {
                 $slot = self::event_slot($sp, $g['jornada'], (int)round($sp['event_hours'] * 60));
+                if ($sat['configured'] && $sat['events'] && $slot['day'] === 6) {
+                    $slot = self::event_slot($sp, $g['jornada'], (int)round($sp['event_hours'] * $sat['hour_minutes']));
+                }
                 $dur = $slot['end'] - $slot['start'];
                 $sessions = 1;
                 $nparts = 1;
@@ -603,7 +609,7 @@ class schedule_board {
                     $draftout['items'][$pk] = ['day' => $x['day'], 'start' => $x['start'], 'end' => $x['end'],
                         'teacherid' => (int)$pclass[$cid]->instructorid, 'roomid' => $x['roomid'], 'locked' => true, 'week' => 0,
                         'sessions' => count($x['dates']), 'real' => true];
-                    if (in_array((int)$pclass[$cid]->type, [1, 2], true)) {
+                    if (isset(publisher::MODES[(int)$pclass[$cid]->type])) {
                         $draftout['items'][$pk]['mode'] = (int)$pclass[$cid]->type;   // modalidad real de la clase
                     }
                 }
@@ -816,6 +822,10 @@ class schedule_board {
                 'lunchStart' => $cfg->lunchStart ?? '', 'lunchEnd' => $cfg->lunchEnd ?? '',
                 'interval' => (int)($cfg->intervalMinutes ?? 30), 'sessionDuration' => $defdur,
                 'classWeeks' => planning_config::class_weeks(),
+                // La modalidad de cada clase se elige a mano: sin ella (o sin el aula que necesita) no se publica.
+                'modeRequired' => true,
+                // Guia del acomodo automatico: asignaturas que los sabados van a primera hora (no es restriccion).
+                'saturdayFirst' => $sat['configured'] ? $sat['first_slot'] : [],
             ],
             // Preferencias de dia y hora (no obligatorias): por jornada (shiftWindows[j].preferredDays) y por asignatura.
             'preferences' => ['subjects' => array_merge(planning_config::subject_prefs(), $evprefs)],
@@ -829,8 +839,9 @@ class schedule_board {
      * Guarda el borrador del tablero (solo configsettings.board_draft del periodo).
      * Control de version: si otro usuario guardo despues de que se cargo el tablero, no se sobrescribe.
      *
-     * @param array $d ['periodid', 'version', 'items' => {key: {day, start, end, teacherid, roomid, locked, mode}}, 'clear' => bool]
-     *        mode: 0 presencial (por defecto), 1 virtual (sin aula), 2 mixta.
+     * @param array $d ['periodid', 'version', 'items' => {key: {day, start, end, teacherid, roomid, locked, mode, offsite}}, 'clear' => bool]
+     *        mode: 0 presencial, 1 virtual (sin aula), 2 mixta; sin mode = sin definir (no se puede publicar).
+     *        offsite: presencial o mixta que se da fuera del instituto (piscina, mar...): sin aula.
      */
     public static function save(array $d) {
         global $DB, $USER;
@@ -905,22 +916,26 @@ class schedule_board {
                     }
                     $tchecked[$tid] = true;
                 }
-                $mode = (int)($it['mode'] ?? 0);
-                if (!in_array($mode, [0, 1, 2], true)) {
+                $mode = publisher::mode_of($it);   // null = sin definir
+                if ($mode === null && isset($it['mode']) && $it['mode'] !== '') {
                     return ['ok' => false, 'message' => 'Modalidad no válida en ' . $groups[$gkey]['name'] . '.', 'saved' => null];
                 }
-                $rid = $mode === 1 ? 0 : (int)($it['roomid'] ?? 0);   // virtual: sin aula
+                $offsite = $mode !== 1 && !empty($it['offsite']);
+                $rid = $mode === 1 || $offsite ? 0 : (int)($it['roomid'] ?? 0);   // virtual o fuera del instituto: sin aula
                 if ($rid && !isset($rooms[$rid])) {
                     return ['ok' => false, 'message' => 'El aula asignada a ' . $groups[$gkey]['name'] . ' no existe.', 'saved' => null];
                 }
-                if (!$placed && !$tid && !$rid && !$mode) {
+                if (!$placed && !$tid && !$rid && $mode === null && !$offsite) {
                     continue; // nada que guardar
                 }
                 $items[$key] = ['day' => $placed ? $day : 0, 'start' => $placed ? $a : 0, 'end' => $placed ? $b : 0,
                     'teacherid' => $tid, 'roomid' => $rid, 'locked' => !empty($it['locked']), 'week' => $placed ? $week : 0,
                     'sessions' => $nses];
-                if ($mode) {
+                if ($mode !== null) {
                     $items[$key]['mode'] = $mode;
+                }
+                if ($offsite) {
+                    $items[$key]['offsite'] = true;
                 }
             }
         }
