@@ -23,6 +23,7 @@ use local_grupomakro_core\aula\contenido;
 use local_grupomakro_core\aula\cuestionario;
 use local_grupomakro_core\aula\grupos;
 use local_grupomakro_core\aula\modulos;
+use local_grupomakro_core\aula\plan;
 use local_grupomakro_core\aula\regla_exception;
 use local_grupomakro_core\aula\tarea;
 use local_grupomakro_core\aula\foro;
@@ -230,6 +231,78 @@ class api extends external_api {
         return self::salida();
     }
 
+    // ---- local_grupomakro_aula_plan_ver: Plan automático de tareas y evaluaciones del grupo
+    public static function plan_ver_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+        ] + self::comunes());
+    }
+
+    public static function plan_ver($classid, $actorid = 0, $rol = ''): array {
+        return self::correr('plan_ver', ['classid' => $classid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return plan::ver($a, $p["classid"]);
+        });
+    }
+
+    public static function plan_ver_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_plan_activar: Activa el plan en un grupo que ya empezó (docente del grupo o Académico)
+    public static function plan_activar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+        ] + self::comunes());
+    }
+
+    public static function plan_activar($classid, $actorid = 0, $rol = ''): array {
+        return self::correr('plan_activar', ['classid' => $classid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return plan::activar($a, $p["classid"]);
+        });
+    }
+
+    public static function plan_activar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_plan_ajustar: Cambia la fecha de una tarea o evaluación del grupo (docente del grupo o Académico)
+    public static function plan_ajustar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+            'cmid' => new external_value(PARAM_INT, 'course module'),
+            'datos' => new external_value(PARAM_RAW, 'JSON {limite} o {abre, cierra, minutos}'),
+        ] + self::comunes());
+    }
+
+    public static function plan_ajustar($classid, $cmid, $datos, $actorid = 0, $rol = ''): array {
+        return self::correr('plan_ajustar', ['classid' => $classid, 'cmid' => $cmid, 'datos' => $datos, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return plan::ajustar($a, $p["classid"], $p["cmid"], self::json($p["datos"]));
+        });
+    }
+
+    public static function plan_ajustar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_leccion_poner: el docente pone o quita la lección de una actividad de su grupo
+    public static function leccion_poner_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, ''),
+            'cmid' => new external_value(PARAM_INT, ''),
+            'leccion' => new external_value(PARAM_INT, 'Número de lección (1-99); 0 = sin lección'),
+        ] + self::comunes());
+    }
+
+    public static function leccion_poner($classid, $cmid, $leccion, $actorid = 0, $rol = ''): array {
+        return self::correr('leccion_poner', ['classid' => $classid, 'cmid' => $cmid, 'leccion' => $leccion, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return contenido::poner_leccion($a, $p["classid"], $p["cmid"], $p["leccion"]);
+        });
+    }
+
+    public static function leccion_poner_returns(): external_single_structure {
+        return self::salida();
+    }
+
     // ---- local_grupomakro_aula_evals_listar: Evaluaciones del grupo
     public static function evals_listar_parameters(): external_function_parameters {
         return new external_function_parameters([
@@ -316,6 +389,24 @@ class api extends external_api {
     }
 
     public static function eval_intento_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_eval_calificar: El docente califica las preguntas abiertas de un intento
+    public static function eval_calificar_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'attemptid' => new external_value(PARAM_INT, ''),
+            'notas' => new external_value(PARAM_RAW, 'JSON {slot: {nota: 0-100, comentario}}'),
+        ] + self::comunes());
+    }
+
+    public static function eval_calificar($attemptid, $notas, $actorid = 0, $rol = ''): array {
+        return self::correr('eval_calificar', ['attemptid' => $attemptid, 'notas' => $notas, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return cuestionario::calificar($a, $p["attemptid"], self::json($p["notas"]));
+        });
+    }
+
+    public static function eval_calificar_returns(): external_single_structure {
         return self::salida();
     }
 
@@ -517,6 +608,24 @@ class api extends external_api {
     }
 
     public static function bbb_entrar_returns(): external_single_structure {
+        return self::salida();
+    }
+
+    // ---- local_grupomakro_aula_grabacion_vista: el alumno vio el mínimo de la clase grabada; queda presente en esa sesión
+    public static function grabacion_vista_parameters(): external_function_parameters {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id'),
+            'cmid' => new external_value(PARAM_INT, 'course module de la sala'),
+        ] + self::comunes());
+    }
+
+    public static function grabacion_vista($classid, $cmid, $actorid = 0, $rol = ''): array {
+        return self::correr('grabacion_vista', ['classid' => $classid, 'cmid' => $cmid, 'actorid' => $actorid, 'rol' => $rol], function(actor $a, array $p) {
+            return contenido::grabacion_vista($a, $p["classid"], $p["cmid"]);
+        });
+    }
+
+    public static function grabacion_vista_returns(): external_single_structure {
         return self::salida();
     }
 

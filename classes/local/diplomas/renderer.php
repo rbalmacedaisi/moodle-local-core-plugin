@@ -192,6 +192,41 @@ class renderer {
     }
 
     /**
+     * Name of a face TCPDF already converted for this key, or null.
+     *
+     * addTTFfont() leaves "<key>__<file>.php" inside the TCPDF fonts folder. The
+     * original TTF may be gone (tcpdf_fonts/ is not versioned, and Old English
+     * only ships as OTF), but the converted face is the one every diploma
+     * issued so far was printed with, so it must win over any substitute.
+     *
+     * @param string $key Normalised font key (e.g. 'gotica').
+     * @return string|null
+     */
+    public static function converted_font(string $key): ?string {
+        global $CFG;
+        if ($key === '') {
+            return null;
+        }
+        $dirs = [$CFG->libdir . '/tcpdf/fonts/'];
+        if (defined('K_PATH_FONTS')) {
+            array_unshift($dirs, K_PATH_FONTS);
+        }
+        foreach (array_unique($dirs) as $dir) {
+            $names = array_map(function ($f) {
+                return basename($f, '.php');
+            }, glob(rtrim($dir, '/') . '/' . $key . '__*.php') ?: []);
+            if ($names) {
+                // The regular face has the shortest name: bold and italic add a suffix.
+                usort($names, function ($a, $b) {
+                    return (strlen($a) <=> strlen($b)) ?: strcmp($a, $b);
+                });
+                return $names[0];
+            }
+        }
+        return null;
+    }
+
+    /**
      * Map a user-supplied font family to a TCPDF-supported core font.
      *
      * If a matching TTF is present in tcpdf_fonts/, that real face is
@@ -204,6 +239,15 @@ class renderer {
         $custom = self::register_custom_font($key);
         if ($custom) {
             return $custom;
+        }
+        $converted = self::converted_font($key);
+        if ($converted) {
+            return $converted;
+        }
+        if ($key === 'gotica') {
+            // No core face looks like it: better no diploma than one in the wrong typeface.
+            throw new \moodle_exception('generalexceptionmessage', 'error', '',
+                'Falta en el servidor la letra gotica (Old English) del diploma: avisa a Tecnologia');
         }
         if (isset(self::FONT_MAP[$key])) {
             return self::FONT_MAP[$key];

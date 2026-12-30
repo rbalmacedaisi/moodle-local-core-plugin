@@ -16,11 +16,13 @@ use local_grupomakro_core\aula\contenido;
 use local_grupomakro_core\aula\foro;
 use local_grupomakro_core\aula\cuestionario;
 use local_grupomakro_core\aula\modulos;
+use local_grupomakro_core\aula\plan;
 use local_grupomakro_core\aula\regla_exception;
 use local_grupomakro_core\aula\tarea;
 
 /**
  * @covers \local_grupomakro_core\aula\tarea
+ * @covers \local_grupomakro_core\aula\carrera
  * @covers \local_grupomakro_core\aula\cuestionario
  * @covers \local_grupomakro_core\aula\componentes
  * @covers \local_grupomakro_core\aula\contenido
@@ -137,6 +139,203 @@ final class aula_flujo_test extends \advanced_testcase {
         $c = componentes::de_clase($this->a($this->doc), $cid, time() + 5 * DAYSECS);
         $porid = array_column($c['alumnos'], null, 'userid');
         $this->assertSame(0, $porid[$this->al2->id]['tareas']);
+    }
+
+    /** Ramiro, 28-dic-2026: el módulo vencía por la fecha general aunque el estudiante tuviera su plazo activo. */
+    public function test_plazo_de_cada_estudiante(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = tarea::crear($this->a($this->doc), $cid, 'Módulo', $this->hoy(3))['cmid'];
+        $as = (int)$DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $ayer = time() - DAYSECS;
+        $DB->update_record('assign', (object)['id' => $as, 'duedate' => $ayer, 'cutoffdate' => $ayer]);
+        $txt = str_repeat('palabra ', 90);
+        $notas = fn() => array_column(componentes::de_clase($this->a($this->doc), $cid)['alumnos'], 'tareas', 'userid');
+        $this->assertSame(0, $notas()[$this->al1->id], 'sin plazo propio, vencida cuenta 0');
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $cmid, $txt), 'tarea_fuera_plazo');
+
+        // al1: inscripción al módulo con plazo activo (la prórroga aún no está en Moodle). al2 sigue con la fecha general.
+        $plazo = time() + 20 * DAYSECS;
+        $DB->set_field('gmk_class', 'is_module', 1, ['id' => $cid]);
+        $ins = $DB->insert_record('gmk_module_enrollment', (object)['classid' => $cid, 'userid' => $this->al1->id,
+            'enrolldate' => $ayer, 'duedate' => $plazo, 'status' => 'active', 'timecreated' => $ayer, 'timemodified' => $ayer, 'usermodified' => 2]);
+        $this->assertSame($plazo, tarea::listar($this->a($this->al1), $cid)[0]['limite']);
+        $this->assertSame($ayer, tarea::listar($this->a($this->al2), $cid)[0]['limite']);
+        $this->assertSame($plazo, contenido::detalle($this->a($this->al1), $cid, $cmid, false)['tarea']['limite']);
+        $this->assertSame($plazo, array_column(tarea::detalle($this->a($this->doc), $cid, $cmid)['filas'], 'limite', 'userid')[$this->al1->id]);
+        $this->assertNull($notas()[$this->al1->id], 'con plazo activo sigue pendiente');
+        $this->assertSame(0, $notas()[$this->al2->id]);
+        $this->falla(fn() => tarea::entregar($this->a($this->al2), $cid, $cmid, $txt), 'tarea_fuera_plazo');
+        tarea::entregar($this->a($this->al1), $cid, $cmid, $txt);
+        $this->resetDebugging();
+        $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
+        $this->assertTrue($mia['entregada']);
+        $this->assertFalse($mia['tarde']);
+        $this->assertEquals($plazo, $DB->get_field('assign_user_flags', 'extensionduedate', ['assignment' => $as, 'userid' => $this->al1->id]));
+
+        // al2: excepción de la tarea que solo mueve la fecha de entrega; Moodle cortaría por el cierre general.
+        $DB->insert_record('assign_overrides', (object)['assignid' => $as, 'userid' => $this->al2->id, 'sortorder' => 0, 'duedate' => $plazo]);
+        tarea::entregar($this->a($this->al2), $cid, $cmid, $txt);
+        $this->resetDebugging();
+        $this->assertTrue(tarea::listar($this->a($this->al2), $cid)[0]['miEntrega']['entregada']);
+    }
+
+    /** Ramiro, 28-dic-2026: Informática tiene un módulo general y otro «PARA BUZOS»; cada quien ve el de su carrera. */
+    public function test_modulo_segun_la_carrera(): void {
+        global $DB;
+        $dbman = $DB->get_manager();
+        if (!$dbman->table_exists('local_learning_users')) { // tabla de otro plugin: en este entorno puede no estar
+            $t = new \xmldb_table('local_learning_users');
+            $t->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+            $t->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $t->add_field('learningplanid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $t->add_field('userrolename', XMLDB_TYPE_CHAR, '50');
+            $t->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $dbman->create_table($t);
+        }
+        $cid = (int)$this->clase->id;
+        $doc = $this->a($this->doc);
+        [$az, $so] = [(int)$this->al1->id, (int)$this->al2->id];
+        foreach ([[$az, 2], [$az, 30], [$so, 3], [$so, 14]] as [$u, $plan]) {
+            $DB->insert_record('local_learning_users', (object)['userid' => $u, 'learningplanid' => $plan, 'userrolename' => 'student']);
+        }
+        $gen = tarea::crear($doc, $cid, 'INFORMÁTICA APLICADA (MÓDULO)', $this->hoy(3))['cmid'];
+        $buz = tarea::crear($doc, $cid, 'INFORMÁTICA APLICADA (MÓDULO) PARA BUZOS', $this->hoy(3))['cmid'];
+        $ve = fn($al) => array_column(tarea::listar($this->a($al), $cid), 'cmid');
+        $this->assertSame([$gen, $buz], $ve($this->al1), 'solo se separan los módulos');
+
+        $DB->set_field('gmk_class', 'is_module', 1, ['id' => $cid]);
+        $this->assertSame([$gen], $ve($this->al1));
+        $this->assertSame([$buz], $ve($this->al2));
+        $enarbol = function($al) use ($cid) {
+            $ids = [];
+            foreach (contenido::arbol($this->a($al), $cid)['secciones'] as $s) {
+                $ids = array_merge($ids, array_column($s['items'], 'cmid'));
+            }
+            return $ids;
+        };
+        $this->assertContains($gen, $enarbol($this->al1));
+        $this->assertNotContains($buz, $enarbol($this->al1));
+        $this->assertNotContains($gen, $enarbol($this->al2));
+
+        // El docente ve en cada una solo a los suyos, y nadie entrega la de otra carrera.
+        $this->assertSame([1, 1], array_column(tarea::listar($doc, $cid), 'alumnos'));
+        $this->assertSame([$so], array_column(tarea::detalle($doc, $cid, $buz)['filas'], 'userid'));
+        $txt = str_repeat('palabra ', 90);
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $buz, $txt), 'tarea_otra_carrera');
+
+        // La nota: azafata con 91 en el suyo; el de buzos vencido no le cuenta 0.
+        tarea::entregar($this->a($this->al1), $cid, $gen, $txt);
+        tarea::calificar($doc, $cid, $gen, $az, 91);
+        $this->resetDebugging();
+        $as = fn($cm) => (int)$DB->get_field('course_modules', 'instance', ['id' => $cm]);
+        $DB->set_field('assign', 'duedate', time() - DAYSECS, ['id' => $as($buz)]);
+        $notas = fn() => array_column(componentes::de_clase($doc, $cid)['alumnos'], null, 'userid');
+        $this->assertEquals(91, $notas()[$az]['tareas']);
+        $this->assertSame([$gen], array_keys($notas()[$az]['detalle']['tareas']));
+        $this->assertEquals(0, $notas()[$so]['tareas']);
+
+        // Soldadura que ya hizo la general y tiene nota: conserva esa y no se le pide la de buzos.
+        $DB->insert_record('assign_submission', (object)['assignment' => $as($gen), 'userid' => $so, 'timecreated' => 1, 'timemodified' => 1,
+            'status' => 'submitted', 'groupid' => 0, 'attemptnumber' => 0, 'latest' => 1]);
+        $this->assertSame([$gen, $buz], $ve($this->al2), 'entregada sin nota: ve las dos');
+        $DB->insert_record('assign_grades', (object)['assignment' => $as($gen), 'userid' => $so, 'timecreated' => 1, 'timemodified' => 1,
+            'grader' => 2, 'grade' => 91, 'attemptnumber' => 0]);
+        $this->assertSame([$gen], $ve($this->al2));
+        $this->assertEquals(91, $notas()[$so]['tareas']);
+    }
+
+    /** Ramiro, 28-dic-2026 (tarjeta): los próximos módulos de Informática nacen con la versión de buzos. */
+    public function test_modulo_nuevo_de_informatica_nace_con_buzos(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $curso = (int)$this->course->id;
+        $nombres = fn($s) => array_values($DB->get_records_sql_menu("SELECT cm.id, a.name FROM {course_modules} cm JOIN {assign} a ON a.id = cm.instance
+            JOIN {modules} m ON m.id = cm.module AND m.name = 'assign' WHERE cm.section = ? ORDER BY cm.id", [$s]));
+        $DB->update_record('course', (object)['id' => $curso, 'shortname' => 'INFOA', 'fullname' => 'INFORMÁTICA APLICADA']);
+        $sec = (int)$this->clase->coursesectionid;
+        $DB->update_record('gmk_class', (object)['id' => $cid, 'is_module' => 1, 'timecreated' => \local_grupomakro_core\aula\carrera::VERSIONES_DESDE - 1]);
+
+        // Ya estaba abierto: solo la general, como hasta ahora.
+        module_grading::ensure_activity($cid);
+        module_grading::ensure_activity($cid);
+        $this->assertSame(['INFORMÁTICA APLICADA'], $nombres($sec));
+
+        // El de buzos que ya existía en la materia, con sus indicaciones y su archivo.
+        $modelo = $this->getDataGenerator()->create_module('assign', ['course' => $curso, 'section' => 2, 'name' => 'INFORMÁTICA APLICADA (MÓDULO) PARA BUZOS', 'intro' => 'Haz la bitácora']);
+        get_file_storage()->create_file_from_string(['contextid' => \context_module::instance($modelo->cmid)->id, 'component' => 'mod_assign',
+            'filearea' => 'introattachment', 'itemid' => 0, 'filepath' => '/', 'filename' => 'guia.pdf'], 'x');
+
+        // Módulo nuevo: nace con las dos y no se repiten en la siguiente inscripción.
+        $DB->set_field('gmk_class', 'timecreated', \local_grupomakro_core\aula\carrera::VERSIONES_DESDE + 1, ['id' => $cid]);
+        module_grading::ensure_activity($cid);
+        module_grading::ensure_activity($cid);
+        $this->resetDebugging();
+        $this->assertSame(['INFORMÁTICA APLICADA', 'INFORMÁTICA APLICADA PARA BUZOS'], $nombres($sec));
+        $n = $DB->get_record_sql("SELECT a.id, a.intro, cm.id AS cmid FROM {assign} a JOIN {course_modules} cm ON cm.instance = a.id
+            JOIN {modules} m ON m.id = cm.module AND m.name = 'assign' WHERE a.name = ?", ['INFORMÁTICA APLICADA PARA BUZOS']);
+        $this->assertSame('Haz la bitácora', $n->intro);
+        $this->assertTrue(get_file_storage()->file_exists(\context_module::instance($n->cmid)->id, 'mod_assign', 'introattachment', 0, '/', 'guia.pdf'));
+        $fam = \local_grupomakro_core\aula\carrera::familias([1 => 'INFORMÁTICA APLICADA', 2 => 'INFORMÁTICA APLICADA PARA BUZOS', 3 => 'Taller', 4 => 'Taller de buceo']);
+        $this->assertSame([[1 => [], 2 => ['SSA', 'BUC']]], $fam);
+
+        // Otra materia no cambia.
+        $DB->set_field('course', 'shortname', 'OTRA', ['id' => $curso]);
+        $DB->delete_records('course_modules', ['id' => $n->cmid]);
+        module_grading::ensure_activity($cid);
+        $this->assertSame(['INFORMÁTICA APLICADA'], $nombres($sec));
+    }
+
+    /** Las tareas de los módulos solo reciben archivos: no se pide texto, que Moodle no guarda, y el archivo es obligatorio. */
+    public function test_tarea_que_solo_recibe_archivos(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = tarea::crear($this->a($this->doc), $cid, 'Módulo', $this->hoy(3))['cmid'];
+        $as = (int)$DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $DB->set_field('assign_plugin_config', 'value', '0', ['assignment' => $as, 'plugin' => 'onlinetext',
+            'subtype' => 'assignsubmission', 'name' => 'enabled']);
+        $t = tarea::listar($this->a($this->al1), $cid)[0];
+        $this->assertSame([0, true], [$t['minPalabras'], $t['soloArchivos']]);
+        $this->falla(fn() => tarea::entregar($this->a($this->al1), $cid, $cmid, ''), 'tarea_archivo');
+        tarea::entregar($this->a($this->al1), $cid, $cmid, '', [['nombre' => 'modulo.pdf', 'contenido' => base64_encode('x')]]);
+        $this->resetDebugging();
+        $mia = tarea::listar($this->a($this->al1), $cid)[0]['miEntrega'];
+        $this->assertTrue($mia['entregada']);
+        $this->assertCount(1, $mia['archivos']);
+    }
+
+    /** Lo mismo en las evaluaciones; la que el docente cierra a mano queda cerrada para todos. */
+    public function test_plazo_de_cada_estudiante_en_evaluacion(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $cmid = cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 25, 'cierra' => $this->hoy(3), 'preguntas' => [
+            ['q' => '¿2 + 2?', 'options' => ['4', '5'], 'answer' => 0]]])['cmid'];
+        $quiz = (int)$DB->get_field('course_modules', 'instance', ['id' => $cmid]);
+        $ayer = time() - DAYSECS;
+        $DB->set_field('quiz', 'timeclose', $ayer, ['id' => $quiz]);
+        $plazo = time() + 20 * DAYSECS;
+        $DB->insert_record('quiz_overrides', (object)['quiz' => $quiz, 'userid' => $this->al1->id, 'timeclose' => $plazo]);
+        $de = fn($u) => cuestionario::listar($this->a($u), $cid)[0];
+        $this->assertTrue($de($this->al1)['abierta']);
+        $this->assertSame($plazo, $de($this->al1)['cierra']);
+        $this->assertFalse($de($this->al2)['abierta']);
+        $notas = array_column(componentes::de_clase($this->a($this->doc), $cid)['alumnos'], 'pruebas', 'userid');
+        $this->assertNull($notas[$this->al1->id]);
+        $this->assertSame(0, $notas[$this->al2->id]);
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->al2), $cid, $cmid), 'eval_cerrada');
+        $it = cuestionario::iniciar($this->a($this->al1), $cid, $cmid);
+        $this->assertSame($plazo, $it['vence']);
+        $slot = $it['preguntas'][0];
+        $bien = array_values(array_filter($slot['opciones'], fn($o) => strpos($o['texto'], '4') !== false))[0]['valor'];
+        $r = cuestionario::guardar($this->a($this->al1), $it['intentoId'], [$slot['slot'] => $bien], true);
+        $this->assertArrayNotHasKey('fueraDeTiempo', $r);
+        $this->assertEquals(100, $r['nota']);
+
+        // Cerrada a mano: la excepción de al2 no la reabre.
+        $DB->insert_record('quiz_overrides', (object)['quiz' => $quiz, 'userid' => $this->al2->id, 'timeclose' => $plazo]);
+        $this->assertTrue($de($this->al2)['abierta']);
+        cuestionario::cerrar($this->a($this->doc), $cid, $cmid);
+        $this->assertFalse($de($this->al2)['abierta']);
     }
 
     /** A281: el docente entra a la sala «de ahora» del grupo sin elegir la actividad. */
@@ -307,6 +506,29 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->assertSame([1, 3], [$l['foros'][0]['temas'], $l['foros'][0]['mensajes']]);
     }
 
+    public function test_docente_califica_pregunta_abierta(): void {
+        $cid = (int)$this->clase->id;
+        $cmid = cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 25, 'preguntas' => [
+            ['tipo' => 'vf', 'q' => 'El agua moja', 'answer' => true],
+            ['tipo' => 'abierta', 'q' => 'Explica por qué'],
+        ]])['cmid'];
+        $it = cuestionario::iniciar($this->a($this->al1), $cid, $cmid);
+        $abierta = array_values(array_filter($it['preguntas'], fn($p) => $p['tipo'] === 'essay'))[0]['slot'];
+        $vf = array_values(array_filter($it['preguntas'], fn($p) => $p['tipo'] === 'truefalse'))[0]['slot'];
+        $id = $it['intentoId'];
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc), $id, [$abierta => ['nota' => 80]]), 'eval_sin_terminar');
+        $g = cuestionario::guardar($this->a($this->al1), $id, [$vf => 1, $abierta => 'Porque sí'], true);
+        $this->assertNull($g['nota']); // falta que el docente califique
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc2), $id, [$abierta => ['nota' => 80]]), 'no_es_tuyo');
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc), $id, [$abierta => ['nota' => 101]]), 'tarea_nota');
+        $this->falla(fn() => cuestionario::calificar($this->a($this->doc), $id, [99 => ['nota' => 80]]), 'pregunta');
+        $r = cuestionario::calificar($this->a($this->doc), $id, [$abierta => ['nota' => 80, 'comentario' => 'Bien']]);
+        $this->assertSame(0, $r['porCalificar']);
+        $this->assertEquals(90, $r['nota']);
+        $f = cuestionario::listar($this->a($this->doc), $cid)[0]['filas'];
+        $this->assertContains(90.0, array_column($f, 'nota'));
+    }
+
     public function test_evaluacion_con_preguntas_propias(): void {
         $cid = (int)$this->clase->id;
         $this->falla(fn() => cuestionario::crear($this->a($this->doc), $cid, ['etapa' => 30, 'preguntas' => [['q' => 'x', 'options' => ['a', 'b'], 'answer' => 0]]]), 'etapa');
@@ -367,6 +589,22 @@ final class aula_flujo_test extends \advanced_testcase {
         $porid = array_column($c['alumnos'], null, 'userid');
         $this->assertSame(50, $porid[$this->al1->id]['pruebas']);
         $this->assertSame(0, $porid[$this->al2->id]['pruebas']);
+    }
+
+    public function test_leccion_de_una_actividad(): void {
+        $doc = $this->a($this->doc);
+        $t = tarea::crear($doc, $this->clase->id, 'Taller', $this->hoy(5));
+        $de = fn() => array_values(array_map(fn($x) => $x->rawname, \core_tag_tag::get_item_tags('core', 'course_modules', $t['cmid'])));
+        contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 3);
+        $this->assertSame(['Leccion 3'], $de());
+        contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 4);
+        $this->assertSame(['Leccion 4'], $de());
+        $this->falla(fn() => contenido::poner_leccion($this->a($this->doc2), $this->clase->id, $t['cmid'], 1), 'no_es_tuyo');
+        $this->falla(fn() => contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 100), 'leccion');
+        $general = $this->getDataGenerator()->create_module('page', ['course' => $this->course->id, 'section' => 0]);
+        $this->falla(fn() => contenido::poner_leccion($doc, $this->clase->id, $general->cmid, 1), 'leccion');
+        contenido::poner_leccion($doc, $this->clase->id, $t['cmid'], 0);
+        $this->assertSame([], $de());
     }
 
     public function test_contenido_como_datos(): void {
@@ -575,6 +813,156 @@ final class aula_flujo_test extends \advanced_testcase {
             $this->assertStringStartsWith('Marca la respuesta correcta', $e->getMessage());
         }
         $this->assertSame($antes, $DB->count_records('quiz', ['course' => $this->course->id]));
+    }
+
+    /** Grupo con lista de asistencia y sesiones semanales; $inicio = días desde hoy de la primera. */
+    private function con_sesiones(int $inicio, int $n = 7, int $cada = 7): int {
+        global $DB;
+        $att = $this->getDataGenerator()->create_module('attendance', ['course' => $this->course->id]);
+        for ($i = 0; $i < $n; $i++) {
+            $DB->insert_record('attendance_sessions', (object)['attendanceid' => $att->id, 'groupid' => $this->clase->groupid,
+                'sessdate' => strtotime('today 08:00') + ($inicio + $i * $cada) * DAYSECS, 'duration' => 7200, 'timemodified' => time(),
+                'description' => '', 'descriptionformat' => 1]);
+        }
+        $DB->update_record('gmk_class', (object)['id' => $this->clase->id, 'attendancemoduleid' => $att->cmid, 'approved' => 1]);
+        return (int)$att->id;
+    }
+
+    /** Siete módulos de la materia; los de $aprobados, publicados. */
+    private function con_modulos(array $aprobados): void {
+        $defs = [];
+        for ($i = 1; $i <= 7; $i++) {
+            $d = $this->definicion('TCP', 'MET');
+            $d['classNo'] = $i;
+            $d['blocks'] = [['t' => 'act', 'title' => 'Actividad 1. Calentar', 'text' => 'Una'],
+                ['t' => 'act', 'title' => 'Actividad 2. Medir <b>', 'text' => 'Mide y explica.']];
+            $defs['TCP-MET-' . $i] = $d;
+        }
+        modulos::importar($defs, 'enviado', false, ['TCP-MET' => (int)$this->course->id], 2);
+        $this->aprobar($aprobados);
+    }
+
+    private function aprobar(array $clases): void {
+        foreach ($clases as $i) {
+            modulos::cambiar_estado(new actor(2, 'academico'), 'TCP-MET-' . $i, 'aprobado');
+        }
+    }
+
+    public function test_plan_automatico_del_grupo(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $doc = $this->a($this->doc);
+        $att = $this->con_sesiones(3);
+        $this->con_modulos([1, 2, 3]);
+        $r = plan::sincronizar($cid);
+        $this->resetDebugging();
+        // Tres tareas y la evaluación del 25 % (clases 1 y 2). La del 50 % espera el módulo 4.
+        $this->assertSame([true, 4, 0], [$r['activo'], $r['creadas'], $r['movidas']]);
+        $ts = tarea::listar($this->a($this->al1), $cid);
+        $this->assertSame(['Clase 1 · Medir', 'Clase 2 · Medir', 'Clase 3 · Medir'],
+            array_map(fn($t) => trim(strip_tags(html_entity_decode($t['titulo']))), $ts));
+        $this->assertSame([$this->hoy(9), $this->hoy(16), $this->hoy(23)], array_column($ts, 'limiteIso')); // víspera de la siguiente
+        $ev = cuestionario::listar($this->a($this->al1), $cid);
+        $this->assertCount(1, $ev);
+        $this->assertTrue($ev[0]['porAbrir'] && !$ev[0]['abierta']);
+        $this->assertSame([25, strtotime('today 10:00') + 10 * DAYSECS, $this->hoy(16)],
+            [$ev[0]['etapa'], $ev[0]['abre'], date('Y-m-d', $ev[0]['cierra'])]);
+        $this->falla(fn() => cuestionario::iniciar($this->a($this->al1), $cid, $ev[0]['cmid']), 'eval_por_abrir');
+        $peso = $DB->get_fieldset_select('grade_items', 'aggregationcoef', "itemtype = 'mod' AND itemmodule IN ('assign','quiz') AND courseid = ?", [$this->course->id]);
+        $this->assertCount(4, $peso);
+        $this->assertEquals(0, array_sum($peso), 'no altera las ponderaciones de Moodle');
+        // Repetir no duplica.
+        $this->assertSame([0, 0], array_values(array_intersect_key(plan::sincronizar($cid), ['creadas' => 1, 'movidas' => 1])));
+
+        // El docente fija una fecha y anula una tarea; la clase 2 se mueve un día antes: se corre solo lo que sigue al plan.
+        $this->falla(fn() => plan::ajustar($this->a($this->doc2), $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]), 'no_es_tuyo');
+        $this->falla(fn() => plan::ajustar($this->a($this->al1), $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]), 'no_es_tuyo');
+        $this->falla(fn() => plan::ajustar($doc, $cid, $ts[0]['cmid'], ['limite' => $this->hoy(-1)]), 'fecha');
+        // Una tarea huérfana en el curso (sin course_module) no impide cambiar la fecha.
+        $DB->insert_record('assign', (object)['course' => $this->course->id, 'name' => 'Huérfana', 'intro' => '', 'introformat' => FORMAT_HTML]);
+        plan::ajustar($doc, $cid, $ts[0]['cmid'], ['limite' => $this->hoy(5)]);
+        $this->assertSame(1, $DB->count_records('event', ['modulename' => 'assign', 'eventtype' => 'due',
+            'instance' => $DB->get_field('course_modules', 'instance', ['id' => $ts[0]['cmid']]), 'timestart' => strtotime($this->hoy(5) . ' 23:59:59')]));
+        tarea::anular($doc, $cid, $ts[1]['cmid'], 'La hacemos en clase con el grupo');
+        $s = $DB->get_records('attendance_sessions', ['attendanceid' => $att], 'sessdate', 'id, sessdate');
+        $segunda = array_values($s)[1];
+        $DB->set_field('attendance_sessions', 'sessdate', $segunda->sessdate - DAYSECS, ['id' => $segunda->id]);
+        $tercera = array_values($s)[2];
+        $DB->set_field('attendance_sessions', 'sessdate', $tercera->sessdate + 2 * DAYSECS, ['id' => $tercera->id]);
+        $this->assertSame([0, 1], array_values(array_intersect_key(plan::sincronizar($cid), ['creadas' => 1, 'movidas' => 1])));
+        $lim = array_column(tarea::listar($doc, $cid), 'limiteIso', 'cmid');
+        $this->assertSame([$this->hoy(5), $this->hoy(16), $this->hoy(23)], array_values($lim));
+        $e = cuestionario::listar($doc, $cid)[0];
+        $this->assertSame([strtotime('today 10:00') + 9 * DAYSECS, $this->hoy(18)], [$e['abre'], date('Y-m-d', $e['cierra'])]);
+
+        // Al aprobar el resto llega lo que falta, sin tocar lo anterior; la evaluación que ya hizo el docente se respeta.
+        cuestionario::crear($doc, $cid, ['titulo' => 'La mía', 'etapa' => 75, 'cierra' => $this->hoy(40), 'fuente' => 'banco', 'n' => 2]);
+        $this->aprobar([4, 5, 6, 7]);
+        $this->assertSame(6, plan::sincronizar($cid)['creadas']); // 4 tareas, 50 % y 100 %
+        $this->assertSame([25, 50, 75, 100], (function($x) { sort($x); return $x; })(array_column(cuestionario::listar($doc, $cid), 'etapa')));
+        $this->assertSame($this->hoy(47), max(array_column(tarea::listar($doc, $cid), 'limiteIso'))); // última clase + 2 días
+        $this->resetDebugging();
+
+        // Con intentos, la apertura no se mueve; y una evaluación se ajusta con cierre después de la apertura.
+        $this->falla(fn() => plan::ajustar($doc, $cid, $e['cmid'], ['abre' => $this->hoy(12), 'cierra' => $this->hoy(11)]), 'fecha');
+        plan::ajustar($doc, $cid, $e['cmid'], ['abre' => $this->hoy(), 'cierra' => $this->hoy(11), 'minutos' => 40]);
+        $e2 = array_values(array_filter(cuestionario::listar($doc, $cid), fn($x) => $x['cmid'] === $e['cmid']))[0];
+        $this->assertSame([true, 40, true, $this->hoy(11)], [$e2['abierta'], $e2['minutos'], $e2['plan']['fija'], date('Y-m-d', $e2['cierra'])]);
+        cuestionario::iniciar($this->a($this->al1), $cid, $e['cmid']);
+        $this->falla(fn() => plan::ajustar($doc, $cid, $e['cmid'], ['abre' => $this->hoy(5), 'cierra' => $this->hoy(11)]), 'eval_con_intentos');
+        $this->assertSame(0, plan::sincronizar($cid)['movidas']);
+    }
+
+    public function test_plan_grupo_que_ya_empezo(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $this->con_sesiones(-10);
+        $this->con_modulos([1, 2, 3, 4, 5, 6, 7]);
+        $this->assertFalse(plan::sincronizar($cid)['activo'], 'no entra solo: ya tuvo clases');
+        $v = plan::ver($this->a($this->doc), $cid);
+        $this->assertTrue($v['puedeActivar'] && $v['empezo'] && !$v['activo']);
+        $this->falla(fn() => plan::activar($this->a($this->doc2), $cid), 'no_es_tuyo');
+        plan::activar($this->a($this->doc), $cid);
+        $t = plan::sincronizar_todos();
+        $this->resetDebugging();
+        $this->assertSame([1, 0], [$t['grupos'], $t['fallos']]);
+        // Clases en -10, -3, 4, 11…: la tarea de la clase 1 ya venció y no se crea.
+        $this->assertCount(6, tarea::listar($this->a($this->doc), $cid));
+        $this->assertCount(4, cuestionario::listar($this->a($this->doc), $cid));
+        $this->falla(fn() => plan::activar($this->a($this->doc), $cid), 'plan');
+        $DB->set_field('gmk_class', 'closed', 1, ['id' => $cid]);
+        $this->assertFalse(plan::sincronizar($cid)['activo'], 'un grupo cerrado no recibe nada');
+    }
+
+    /** Ver el mínimo de la clase grabada deja presente a quien la vio, aunque tuviera falta (como en el LXP, 28-dic-2026). */
+    public function test_grabacion_vista_marca_asistencia(): void {
+        global $DB;
+        $gen = $this->getDataGenerator();
+        $t = time() - DAYSECS;
+        $att = $gen->create_module('attendance', ['course' => $this->course->id, 'section' => 1]);
+        $sala = $gen->create_module('bigbluebuttonbn', ['course' => $this->course->id, 'section' => 1, 'openingtime' => $t - 600, 'closingtime' => $t + 7200]);
+        $ses = $DB->insert_record('attendance_sessions', (object)['attendanceid' => $att->id, 'groupid' => $this->clase->groupid, 'sessdate' => $t,
+            'duration' => 7200, 'timemodified' => $t, 'description' => '', 'descriptionformat' => 1, 'statusset' => 0]);
+        $marcar = function(\stdClass $u) use ($sala) {
+            return contenido::grabacion_vista($this->a($u, 'alumno'), (int)$this->clase->id, (int)$sala->cmid);
+        };
+        $this->falla(function() use ($marcar) { $marcar($this->al1); }, 'grabacion'); // Sin asistencia enlazada.
+        $DB->insert_record('gmk_bbb_attendance_relation', (object)['attendancesessionid' => $ses, 'bbbmoduleid' => $sala->cmid, 'bbbid' => $sala->id,
+            'classid' => $this->clase->id, 'attendancemoduleid' => $att->cmid, 'attendanceid' => $att->id]);
+        $this->falla(function() use ($marcar) { $marcar($this->al1); }, 'grabacion'); // Sin grabación.
+        $DB->insert_record('bigbluebuttonbn_recordings', (object)['courseid' => $this->course->id, 'bigbluebuttonbnid' => $sala->id, 'groupid' => 0,
+            'recordingid' => 'abc-1', 'headless' => 0, 'imported' => 0, 'status' => 2, 'timecreated' => $t, 'usermodified' => 2, 'timemodified' => $t]);
+        $estados = $DB->get_records('attendance_statuses', ['attendanceid' => $att->id, 'setnumber' => 0], 'grade DESC');
+        $mejor = reset($estados);
+        $falta = end($estados);
+        $DB->insert_record('attendance_log', (object)['sessionid' => $ses, 'studentid' => $this->al1->id, 'statusid' => $falta->id, 'statusset' => '',
+            'timetaken' => $t, 'takenby' => 0, 'remarks' => '']);
+        $this->assertFalse($marcar($this->al1)['ya']);
+        $this->assertEquals($mejor->id, $DB->get_field('attendance_log', 'statusid', ['sessionid' => $ses, 'studentid' => $this->al1->id]));
+        $this->assertSame(0, $DB->count_records('attendance_log', ['sessionid' => $ses, 'studentid' => $this->al2->id]), 'solo quien la vio');
+        $this->assertTrue($marcar($this->al1)['ya'], 'repetirlo no cambia nada');
+        $this->falla(function() use ($marcar) { $marcar($this->ajeno); }, 'no_es_tuyo');
+        $this->falla(function() use ($marcar) { $marcar($this->doc); }, 'no_es_tuyo');
     }
 
     public function test_ws_actua_como_usuario_v332(): void {

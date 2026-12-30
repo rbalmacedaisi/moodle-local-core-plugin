@@ -14,6 +14,7 @@ use external_value;
 use external_single_structure;
 use external_multiple_structure;
 use local_sc_learningplans\local\credit_resolver;
+use local_grupomakro_core\local\academic_progress;
 use local_grupomakro_core\local\planning\demand_engine;
 
 class student_timeline extends external_api {
@@ -35,57 +36,83 @@ class student_timeline extends external_api {
         // scteachrole / teacher) end up with a row in local_learning_users
         // even though they are not students. The Acuicultura plan had 11
         // such "ghost" rows that made the dashboard show 11/11/100%.
-        $sql = "SELECT lp.id, lp.name, lp.shortname,
-                       COALESCE(lp.coursecount, 0) as coursecount,
-                       COALESCE(lp.periodcount, 0) as periodcount,
-                       COUNT(DISTINCT CASE
-                           WHEN NOT EXISTS (
-                               SELECT 1 FROM {role_assignments} ra2
-                               JOIN {role} r2 ON r2.id = ra2.roleid
-                               WHERE ra2.userid = lu.userid
-                                 AND r2.shortname IN ('teacher','editingteacher','scteachrole')
-                           )
-                           THEN lu.userid
-                       END) as total_enrolled
-                FROM {local_learning_plans} lp
-                LEFT JOIN {local_learning_users} lu ON lp.id = lu.learningplanid
-                GROUP BY lp.id, lp.name, lp.shortname, lp.coursecount, lp.periodcount
-                ORDER BY lp.name ASC";
-
-        $records = $DB->get_records_sql($sql);
-
-        // Activos: las mismas personas que la proyeccion del proximo periodo (demand_engine), no toda inscripcion «activo».
-        $planned = demand_engine::planned_students();
-        $active = [];
-        foreach ($DB->get_records_sql(
-            "SELECT lu.id, lu.userid, lu.learningplanid, lu.status
-               FROM {local_learning_users} lu
-              WHERE lu.status = 'activo' AND lu.userrolename = 'student'
-                AND NOT EXISTS (
-                    SELECT 1 FROM {role_assignments} ra
-                    JOIN {role} r ON r.id = ra.roleid
-                    WHERE ra.userid = lu.userid
-                      AND r.shortname IN ('teacher','editingteacher','scteachrole')
-                )") as $lu) {
-            if (demand_engine::counts_as_active($planned, $lu->userid, $lu->learningplanid, $lu->status)) {
-                $active[(int)$lu->learningplanid][(int)$lu->userid] = true;
-            }
+        // v332: cada persona cuenta una vez. Las tarjetas son por programa; los totales, de personas distintas.
+        $records = $DB->get_records_sql("SELECT id, name, shortname, COALESCE(coursecount, 0) AS coursecount,
+                COALESCE(periodcount, 0) AS periodcount FROM {local_learning_plans} ORDER BY name ASC");
+        $planned = demand_engine::planned_students(); // las mismas personas que la proyeccion del proximo periodo
+        $by = [];
+        foreach (self::student_rows() as $lu) {
+            $by[(int)$lu->learningplanid][(int)$lu->userid] = self::situation($planned, $lu);
         }
-
         $careers = [];
+        $all = [];      // userid => situacion, en las carreras (sin cursos complementarios)
+        $active = [];   // personas activas en cualquier programa
+        $ncareers = 0;
         foreach ($records as $r) {
+            $list = $by[(int)$r->id] ?? [];
+            $n = array_count_values($list);
+            $compl = in_array((int)$r->id, academic_progress::EXCLUDED_PLANS, true);
+            foreach ($list as $uid => $st) {
+                if ($st === 'activo') {
+                    $active[$uid] = true;
+                }
+                if (!$compl && (!isset($all[$uid]) || self::RANK[$st] > self::RANK[$all[$uid]])) {
+                    $all[$uid] = $st;
+                }
+            }
+            $ncareers += (!$compl && !empty($n['activo'])) ? 1 : 0;
             $careers[] = [
                 'id'            => (int)$r->id,
                 'name'          => $r->name,
                 'shortname'     => $r->shortname ?? '',
                 'coursecount'   => (int)$r->coursecount,
                 'periodcount'   => (int)$r->periodcount,
-                'active_count'  => count($active[(int)$r->id] ?? []),
-                'total_enrolled'=> (int)$r->total_enrolled,
+                'active_count'  => (int)($n['activo'] ?? 0),
+                'total_enrolled'=> count($list),
+                'graduated_count' => (int)($n['graduado'] ?? 0),
+                'left_count'    => (int)($n['fuera'] ?? 0),
+                'complementary' => $compl,
             ];
         }
+        $n = array_count_values($all);
+        return ['careers' => $careers, 'totals' => ['people' => count($active), 'careers' => $ncareers, 'enrolled' => count($all),
+            'active' => (int)($n['activo'] ?? 0), 'graduated' => (int)($n['graduado'] ?? 0), 'left' => (int)($n['fuera'] ?? 0)]];
+    }
 
-        return ['careers' => $careers];
+    /** Si alguien esta en dos carreras, vale su mejor situacion. */
+    const RANK = ['fuera' => 1, 'graduado' => 2, 'activo' => 3];
+
+    /**
+     * Inscripciones de estudiantes (sin docentes ni cuentas borradas).
+     *
+     * @param int $planid 0 = todos los programas
+     */
+    protected static function student_rows($planid = 0) {
+        global $DB;
+        return $DB->get_records_sql(
+            "SELECT lu.id, lu.userid, lu.learningplanid, lu.status, lu.currentperiodid, lu.currentsubperiodid, i.data AS intake_period,
+                    (SELECT COUNT(1) FROM {gmk_diploma_generation} d WHERE d.userid = lu.userid AND d.learningplanid = lu.learningplanid
+                        AND COALESCE(d.courseid, 0) = 0 AND d.status = 'generated') AS diploma
+               FROM {local_learning_users} lu
+               JOIN {user} u ON u.id = lu.userid AND u.deleted = 0
+          LEFT JOIN {user_info_field} f ON f.shortname = 'periodo_ingreso'
+          LEFT JOIN {user_info_data} i ON i.userid = lu.userid AND i.fieldid = f.id
+              WHERE lu.userrolename = 'student'" . ($planid ? ' AND lu.learningplanid = :plan' : '') . "
+                AND NOT EXISTS (SELECT 1 FROM {role_assignments} ra JOIN {role} r ON r.id = ra.roleid
+                                 WHERE ra.userid = lu.userid AND r.shortname IN ('teacher','editingteacher','scteachrole'))",
+            $planid ? ['plan' => $planid] : []);
+    }
+
+    /**
+     * Situacion de una inscripcion: activo (el mismo criterio de la proyeccion), graduado (egreso, se graduo o ya tiene
+     * el diploma del programa aunque su inscripcion siga con otro estado) o fuera (suspendido, retirado, inactivo, aplazado, desertor, o activo sin clases).
+     */
+    protected static function situation($planned, $lu) {
+        if (demand_engine::counts_as_active($planned, $lu->userid, $lu->learningplanid, $lu->status)) {
+            return 'activo';
+        }
+        return !empty($lu->diploma) || in_array(\core_text::strtolower(trim((string)$lu->status)), ['graduado', 'egresado'], true)
+            ? 'graduado' : 'fuera';
     }
 
     public static function get_careers_list_returns() {
@@ -99,8 +126,19 @@ class student_timeline extends external_api {
                     'periodcount'   => new external_value(PARAM_INT, 'Cantidad de cuatrimestres'),
                     'active_count'  => new external_value(PARAM_INT, 'Estudiantes activos'),
                     'total_enrolled'=> new external_value(PARAM_INT, 'Total matriculados'),
+                    'graduated_count' => new external_value(PARAM_INT, 'Graduados o egresados', VALUE_OPTIONAL),
+                    'left_count'    => new external_value(PARAM_INT, 'Ya no estudian y no se graduaron', VALUE_OPTIONAL),
+                    'complementary' => new external_value(PARAM_BOOL, 'Curso complementario, no carrera', VALUE_OPTIONAL),
                 ])
             ),
+            'totals' => new external_single_structure([
+                'people'    => new external_value(PARAM_INT, 'Personas distintas activas en cualquier programa'),
+                'careers'   => new external_value(PARAM_INT, 'Carreras con estudiantes activos'),
+                'enrolled'  => new external_value(PARAM_INT, 'Personas inscritas alguna vez en una carrera'),
+                'active'    => new external_value(PARAM_INT, 'De ellas, activas'),
+                'graduated' => new external_value(PARAM_INT, 'De ellas, graduadas o egresadas'),
+                'left'      => new external_value(PARAM_INT, 'De ellas, ya no estudian y no se graduaron'),
+            ], 'Totales de personas distintas', VALUE_OPTIONAL),
         ]);
     }
 
@@ -201,25 +239,20 @@ class student_timeline extends external_api {
             }
         }
 
-        // 3. Intake periods available for this career
-        $sql_periods = "SELECT DISTINCT uid.data as intake_period
-                        FROM {user_info_data} uid
-                        JOIN {user_info_field} uif ON uif.id = uid.fieldid AND uif.shortname = 'periodo_ingreso'
-                        JOIN {local_learning_users} lu ON lu.userid = uid.userid AND lu.learningplanid = :lp_id
-                        WHERE uid.data IS NOT NULL AND uid.data != ''
-                        ORDER BY uid.data DESC";
-        $intake_rows = $DB->get_records_sql($sql_periods, ['lp_id' => $learningplanid]);
-        $intake_periods_list = array_map(fn($r) => $r->intake_period, array_values($intake_rows));
-
-        // 4. All students for this career with their period of ingreso + current level
-        $sql_students = "SELECT lu.userid, lu.status, lu.currentperiodid, lu.currentsubperiodid,
-                                uid.data as intake_period
-                         FROM {local_learning_users} lu
-                         JOIN {user_info_data} uid ON uid.userid = lu.userid
-                         JOIN {user_info_field} uif ON uif.id = uid.fieldid AND uif.shortname = 'periodo_ingreso'
-                         WHERE lu.learningplanid = :lp_id
-                           AND uid.data IS NOT NULL AND uid.data != ''";
-        $student_rows = $DB->get_records_sql($sql_students, ['lp_id' => $learningplanid]);
+        // 3 y 4. Estudiantes de la carrera (los mismos de la tarjeta) por periodo de ingreso. Sin ingreso van aparte.
+        $student_rows = [];
+        $no_intake = [];
+        foreach (self::student_rows($learningplanid) as $s) {
+            if (trim((string)$s->intake_period) === '') {
+                $no_intake[(int)$s->userid] = $s;
+            } else {
+                $student_rows[(int)$s->userid] = $s;
+            }
+        }
+        $intake_periods_list = array_values(array_unique(array_map(function ($s) {
+            return $s->intake_period;
+        }, $student_rows)));
+        rsort($intake_periods_list, SORT_STRING);
 
         $planned = demand_engine::planned_students(); // los mismos activos que la proyeccion
 
@@ -246,13 +279,16 @@ class student_timeline extends external_api {
 
             $lxp_count  = count($students);
             $lxp_active = 0;
+            $lxp_graduated = 0;
             // levels[period_id] = {active, inactive}
             $levels     = [];
             // sublevel_counts[subperiod_id] = {active, inactive}
             $sublevel_counts = [];
 
             foreach ($students as $s) {
-                $is_active = demand_engine::counts_as_active($planned, $s->userid, $learningplanid, $s->status);
+                $situation = self::situation($planned, $s);
+                $is_active = $situation === 'activo';
+                $lxp_graduated += $situation === 'graduado' ? 1 : 0;
                 if ($is_active) {
                     $lxp_active++;
                 }
@@ -263,13 +299,14 @@ class student_timeline extends external_api {
                     // accumulation across earlier periods). The dropout is shown separately
                     // as a derived metric, not by re-counting students in past periods.
                     if (!isset($levels[$cpid])) {
-                        $levels[$cpid] = ['active' => 0, 'inactive' => 0];
+                        $levels[$cpid] = ['active' => 0, 'inactive' => 0, 'left' => 0];
                     }
                     if ($is_active) {
                         $levels[$cpid]['active']++;
                     } else {
                         $levels[$cpid]['inactive']++;
                     }
+                    $levels[$cpid]['left'] += $situation === 'fuera' ? 1 : 0;
                 }
 
                 $cspid = (int)($s->currentsubperiodid ?? 0);
@@ -297,11 +334,10 @@ class student_timeline extends external_api {
             $crm_count  = $odoo_count;
             $crm_active = $odoo_active;
 
-            // Dropout rate (CRM → LXP active)
-            $dropout_rate = null;
-            if (!is_null($crm_count) && $crm_count > 0) {
-                $dropout_rate = round((($crm_count - $lxp_active) / $crm_count) * 100, 1);
-            }
+            // Desercion: de los que se matricularon, los que ya no estudian y no se graduaron. (Antes era contactos de Odoo
+            // menos activos: contaba como desertores a los graduados y a quien nunca llego a tener cuenta.)
+            $left = $lxp_count - $lxp_active - $lxp_graduated;
+            $dropout_rate = $lxp_count > 0 ? round($left / $lxp_count * 100, 1) : null;
 
             // Serialize levels map
             $levels_arr = [];
@@ -310,6 +346,7 @@ class student_timeline extends external_api {
                     'period_id' => $pid,
                     'active'    => $cnt['active'],
                     'inactive'  => $cnt['inactive'],
+                    'left'      => $cnt['left'],
                 ];
             }
             $sublevel_arr = [];
@@ -329,11 +366,17 @@ class student_timeline extends external_api {
                 'odoo_active'  => $odoo_active,
                 'lxp_count'    => $lxp_count,
                 'lxp_active'   => $lxp_active,
+                'lxp_graduated' => $lxp_graduated,
+                'lxp_left'     => $left,
                 'dropout_rate' => $dropout_rate,
                 'levels'       => $levels_arr,
                 'sublevel_counts' => $sublevel_arr,
             ];
         }
+
+        $without = array_count_values(array_map(function ($s) use ($planned) {
+            return self::situation($planned, $s);
+        }, $no_intake));
 
         return [
             'career'         => [
@@ -343,6 +386,8 @@ class student_timeline extends external_api {
             ],
             'curriculum'     => $curriculum,
             'intake_periods' => $intake_periods_result,
+            'no_intake'      => ['active' => (int)($without['activo'] ?? 0), 'graduated' => (int)($without['graduado'] ?? 0),
+                'left' => (int)($without['fuera'] ?? 0)],
         ];
     }
 
@@ -363,7 +408,8 @@ class student_timeline extends external_api {
         $level_struct = new external_single_structure([
             'period_id' => new external_value(PARAM_INT, 'ID periodo'),
             'active'    => new external_value(PARAM_INT, 'Activos'),
-            'inactive'  => new external_value(PARAM_INT, 'Inactivos'),
+            'inactive'  => new external_value(PARAM_INT, 'No activos (incluye graduados)'),
+            'left'      => new external_value(PARAM_INT, 'Ya no estudian y no se graduaron', VALUE_OPTIONAL),
         ]);
 
         $sublevel_struct = new external_single_structure([
@@ -380,7 +426,9 @@ class student_timeline extends external_api {
             'odoo_active'  => new external_value(PARAM_INT, 'Odoo activos', VALUE_OPTIONAL),
             'lxp_count'    => new external_value(PARAM_INT, 'LXP total matriculados'),
             'lxp_active'   => new external_value(PARAM_INT, 'LXP activos'),
-            'dropout_rate' => new external_value(PARAM_FLOAT, 'Tasa deserción %', VALUE_OPTIONAL),
+            'lxp_graduated' => new external_value(PARAM_INT, 'Graduados o egresados', VALUE_OPTIONAL),
+            'lxp_left'     => new external_value(PARAM_INT, 'Ya no estudian y no se graduaron', VALUE_OPTIONAL),
+            'dropout_rate' => new external_value(PARAM_FLOAT, 'Deserción %: ya no estudian ni se graduaron, entre matriculados', VALUE_OPTIONAL),
             'levels'       => new external_multiple_structure($level_struct, 'Conteo por cuatrimestre'),
             'sublevel_counts' => new external_multiple_structure($sublevel_struct, 'Conteo por bimestre'),
         ]);
@@ -393,6 +441,11 @@ class student_timeline extends external_api {
             ]),
             'curriculum'     => new external_multiple_structure($curriculum_struct, 'Estructura curricular'),
             'intake_periods' => new external_multiple_structure($intake_struct, 'Periodos de ingreso'),
+            'no_intake'      => new external_single_structure([
+                'active'    => new external_value(PARAM_INT, 'Activos'),
+                'graduated' => new external_value(PARAM_INT, 'Graduados'),
+                'left'      => new external_value(PARAM_INT, 'Fuera'),
+            ], 'Estudiantes sin periodo de ingreso', VALUE_OPTIONAL),
         ]);
     }
 
@@ -671,6 +724,11 @@ class student_timeline extends external_api {
         curl_setopt($ch, CURLOPT_TIMEOUT, 10);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        // El proxy exige la misma clave que las demas consultas de Moodle; sin ella responde 401 y el embudo sale vacio.
+        $apikey = \local_grupomakro_core\local\wdr_manager::odoo_proxy_api_key();
+        if ($apikey !== '') {
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-Api-Key: ' . $apikey]);
+        }
         $raw = curl_exec($ch);
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);

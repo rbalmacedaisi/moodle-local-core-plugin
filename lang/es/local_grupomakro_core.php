@@ -1706,3 +1706,4 @@ $string['grupomakro_core:academico_api'] = 'API ISI: registros académicos (v332
 $string['grupomakro_core:aula_actuar_como'] = 'Aula v332: actuar como otro usuario (servicio de la API ISI)';
 $string['grupomakro_core:aula_aprobar_modulos'] = 'Aula v332: aprobar o devolver módulos de contenido';
 $string['grupomakro_core:mesa_actuar_como'] = 'Mesa de ayuda v332: actuar como otro usuario (servicio de la API ISI)';
+$string['task_apply_homologation_rules'] = 'Homologar solas las asignaturas entre planes enlazados';

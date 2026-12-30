@@ -101,6 +101,7 @@ class contenido {
         $ajenas = self::secciones_ajenas($clase);
         $propia = self::seccion_de_clase($clase);
         $ctx = \context_course::instance($course->id);
+        $otras = $esalumno ? (carrera::ajenas($clase, self::cms_de_clase($clase, 'assign', $a->userid), [$a->userid])[$a->userid] ?? []) : [];
         $secciones = [];
         foreach ($modinfo->get_section_info_all() as $si) {
             if (in_array((int)$si->section, $ajenas, true)) {
@@ -112,7 +113,7 @@ class contenido {
             $items = [];
             foreach ($modinfo->sections[$si->section] ?? [] as $cmid) {
                 $cm = $modinfo->get_cm($cmid);
-                if ($cm->deletioninprogress || in_array($cm->modname, self::OCULTOS, true)) {
+                if ($cm->deletioninprogress || in_array($cm->modname, self::OCULTOS, true) || isset($otras[$cmid])) {
                     continue;
                 }
                 if ($esalumno && !$cm->uservisible && !$cm->is_visible_on_course_page()) {
@@ -137,6 +138,42 @@ class contenido {
             'rol' => $esalumno ? 'alumno' : (base::es_docente($clase, $a->userid) ? 'docente' : 'supervision'),
             'secciones' => $secciones,
         ];
+    }
+
+    /**
+     * Lección de una actividad del grupo: la misma etiqueta de Moodle («Leccion N») que pone el panel anterior del docente.
+     * Solo cambia la actividad pedida y solo la pone el docente del grupo; 0 = sin lección.
+     */
+    public static function poner_leccion(actor $a, int $classid, int $cmid, int $leccion): array {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+        $clase = base::clase($classid);
+        base::exigir_docente($clase, $a);
+        if ($leccion < 0 || $leccion > 99) {
+            throw new regla_exception('leccion', 'La lección debe ser un número del 1 al 99');
+        }
+        try {
+            $cm = get_fast_modinfo((int)$clase->corecourseid)->get_cm($cmid);
+        } catch (\Throwable $e) {
+            throw new regla_exception('actividad', 'La actividad no existe en el curso del grupo');
+        }
+        // El curso se comparte entre grupos: fuera de la sección del grupo la etiqueta la verían también los demás.
+        $sec = self::seccion_de_clase($clase);
+        $suya = $sec !== null ? (int)$cm->sectionnum === $sec
+            : ($DB->record_exists('gmk_aula_tarea', ['cmid' => $cmid, 'classid' => $classid])
+                || $DB->record_exists('gmk_aula_eval', ['cmid' => $cmid, 'classid' => $classid]));
+        if (!$suya || $cm->deletioninprogress) {
+            throw new regla_exception('leccion', 'Esta actividad es de todo el curso, no solo de tu grupo: no se le puede poner lección desde aquí');
+        }
+        if (in_array($cm->modname, ['attendance', 'bigbluebuttonbn'], true)) {
+            throw new regla_exception('leccion', 'Las clases en vivo y la asistencia no llevan lección');
+        }
+        if ($leccion > 0) {
+            gmk_safe_set_item_tags($cmid, \context_module::instance($cmid), ['Leccion ' . $leccion]);
+        } else {
+            \core_tag_tag::remove_all_item_tags('core', 'course_modules', $cmid);
+        }
+        return ['ok' => true, 'cmid' => $cmid, 'leccion' => $leccion];
     }
 
     /** Detalle de un recurso para dibujarlo en la v332. */
@@ -223,10 +260,10 @@ class contenido {
                 $r['foro'] = ['id' => (int)$inst->id, 'tipo' => (string)($inst->type ?? '')];
                 break;
             case 'assign':
-                $r['tarea'] = ['limite' => (int)$inst->duedate];
+                $r['tarea'] = ['limite' => $esalumno ? plazo::de_tarea($cm, $inst, [$a->userid])[$a->userid] : (int)$inst->duedate];
                 break;
             case 'quiz':
-                $r['evaluacion'] = ['abre' => (int)$inst->timeopen, 'cierra' => (int)$inst->timeclose];
+                $r['evaluacion'] = ['abre' => (int)$inst->timeopen, 'cierra' => $esalumno ? plazo::de_eval($cm, $inst, [$a->userid])[$a->userid] : (int)$inst->timeclose];
                 break;
             default:
                 // Tipo propio o desconocido (audvid u otro): campos de texto y enlaces tal cual.
@@ -290,6 +327,27 @@ class contenido {
             'entrar' => $i['joinUrl'] ?? null, 'grabacion' => $i['recordingUrl'] ?? null,
             'duracion' => (int)($i['sessionDuration'] ?? 0), 'asistenciaMarcada' => !empty($i['attendanceAlreadyMarked']),
         ];
+    }
+
+    /**
+     * El alumno ya vio el mínimo de la clase grabada (Ramiro, 28-dic-2026: «que el marcado funcione igual que en el LXP»):
+     * queda presente en la sesión de asistencia de esa sala, con la misma función que usa el LXP. El tiempo visto lo cuenta
+     * la API ISI; aquí se comprueba que la clase sea suya, que ya haya ocurrido y que tenga grabación.
+     */
+    public static function grabacion_vista(actor $a, int $classid, int $cmid): array {
+        $clase = base::clase($classid);
+        if (!base::es_alumno($clase, $a->userid)) {
+            throw new regla_exception('no_es_tuyo', 'Ese grupo no es tuyo');
+        }
+        $cm = base::cm_de_clase($cmid, 'bigbluebuttonbn', $clase);
+        $r = $a->como(function() use ($cm, $clase, $a) {
+            return \local_grupomakro_core\external\activity\mark_bbb_attendance_by_playback::execute(
+                (string)$cm->id, (string)$a->userid, (string)$clase->corecourseid);
+        });
+        if ((int)($r['status'] ?? -1) !== 1) {
+            throw new regla_exception('grabacion', preg_replace('/ \([a-z_]+\)$/', '', (string)($r['message'] ?? 'No se pudo marcar la asistencia.')));
+        }
+        return ['cmid' => (int)$cm->id, 'marcada' => true, 'ya' => $r['message'] === 'already_marked'];
     }
 
     /**

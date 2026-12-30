@@ -73,7 +73,8 @@ class module_invoice_manager {
         int $corecourseid,
         int $learningplanid,
         string $moduleType,
-        int $actorid
+        int $actorid,
+        bool $crearfactura = true
     ): array {
         global $DB;
 
@@ -151,7 +152,8 @@ class module_invoice_manager {
 
         // Pre-validate that the configured product actually exists in Odoo,
         // otherwise we would surface an opaque XML-RPC fault later.
-        $productCheck = self::validate_product_in_odoo($productid);
+        // Sin factura aquí (la crea la API ISI en su Odoo): tampoco se valida el producto por el proxy.
+        $productCheck = $crearfactura ? self::validate_product_in_odoo($productid) : ['exists' => true];
         if (!$productCheck['exists']) {
             return [
                 'ok'      => false,
@@ -186,6 +188,10 @@ class module_invoice_manager {
         $rec->timecreated    = $now;
         $rec->timemodified   = $now;
         $rec->id = (int)$DB->insert_record('gmk_module_invoice_requests', $rec);
+
+        if (!$crearfactura) {
+            return ['ok' => true, 'error' => null, 'request' => $rec];
+        }
 
         // Ask Express to create the Odoo invoice (idempotent by external_request_id).
         try {
@@ -499,6 +505,11 @@ class module_invoice_manager {
     // ─────────────────────────────────────────────────────────────────────────
     // Internal helpers
     // ─────────────────────────────────────────────────────────────────────────
+
+    /** Producto de Odoo de un tipo de módulo (para quien crea la factura fuera de esta clase). */
+    public static function product_id_for_type(string $moduleType): int {
+        return (int)self::get_product_id_for_type($moduleType);
+    }
 
     /**
      * Returns the configured Odoo product id for a given module_type.

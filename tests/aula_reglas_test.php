@@ -4,6 +4,7 @@
 
 namespace local_grupomakro_core;
 
+use local_grupomakro_core\aula\plazo;
 use local_grupomakro_core\aula\reglas;
 use local_grupomakro_core\aula\regla_exception;
 
@@ -49,6 +50,16 @@ final class aula_reglas_test extends \basic_testcase {
         $this->assertNull(reglas::nota_tarea(null, false, 300, 200));
         $this->assertNull(reglas::nota_tarea(null, true, 100, 200));
         $this->assertSame(85.0, reglas::nota_tarea(85.0, true, 100, 200));
+        $this->assertSame(85.0, reglas::nota_tarea(85.0, false, 100, 200), 'entrega reabierta: conserva su nota');
+    }
+
+    public function test_plazo_del_estudiante(): void {
+        $this->assertSame(100, plazo::calcular(100, null, 0, 0));
+        $this->assertSame(300, plazo::calcular(100, null, 0, 300));
+        $this->assertSame(100, plazo::calcular(100, null, 50, 60), 'nunca acorta');
+        $this->assertSame(80, plazo::calcular(100, 80, 0, 0), 'la excepción reemplaza la fecha general');
+        $this->assertSame(200, plazo::calcular(100, 80, 200, 150));
+        $this->assertSame(0, plazo::calcular(0, null, 200, 300), 'sin fecha sigue sin fecha');
     }
 
     public function test_nota_eval_cerrada_sin_presentar_es_cero(): void {
@@ -108,5 +119,17 @@ final class aula_reglas_test extends \basic_testcase {
         $this->assertFalse(reglas::puede_editar_modulo('aprobado', true));
         $this->assertTrue(reglas::puede_editar_modulo('devuelto'));
         $this->assertFalse(reglas::puede_editar_modulo('enviado'));
+    }
+
+    public function test_plan_sesiones_y_plazos(): void {
+        $this->assertSame([1, 2, 3, 4, 5, 6, 7], array_map(fn($n) => reglas::sesion_de_modulo($n, 7, 7), range(1, 7)));
+        $this->assertSame([2, 4, 6, 8, 10, 12, 14], array_map(fn($n) => reglas::sesion_de_modulo($n, 7, 14), range(1, 7)));
+        $this->assertSame([1, 1, 2, 2, 3, 3, 3], array_map(fn($n) => reglas::sesion_de_modulo($n, 7, 3), range(1, 7)));
+        $s = fn(string $f) => ['ini' => strtotime("$f 08:00"), 'fin' => strtotime("$f 10:00")];
+        $dia = fn(array $x, int $n) => date('Y-m-d H:i:s', reglas::cierre_tras_sesion($x, $n));
+        $x = [$s('2027-01-04'), $s('2027-01-11'), $s('2027-01-12')];
+        $this->assertSame('2027-01-10 23:59:59', $dia($x, 1)); // víspera de la siguiente
+        $this->assertSame('2027-01-12 23:59:59', $dia($x, 2)); // días seguidos: al menos el día después
+        $this->assertSame('2027-01-14 23:59:59', $dia($x, 3)); // la última: dos días
     }
 }

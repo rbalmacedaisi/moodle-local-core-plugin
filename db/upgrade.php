@@ -5412,5 +5412,48 @@ if ($oldversion < 20261001093) {
         upgrade_plugin_savepoint(true, 20261210230, 'local', 'grupomakro_core');
     }
 
+    // 20261210240 - Ficha del alumno en la v332: 6 WS local_grupomakro_academico_modulo_* y permisos del rol de la API ISI
+    // para homologar, revertir, cargar y quitar modulos. Sin tablas; idempotente (los WS entran al servicio con
+    // despliegue/pruebas/moodle_servicio.php o el paso de produccion equivalente).
+    if ($oldversion < 20261210240) {
+        $rolapi = $DB->get_field('role', 'id', ['shortname' => 'isi_api']);
+        if ($rolapi) {
+            $sysctx = context_system::instance();
+            foreach (['manage_modules', 'manage_classes', 'manage_homologations', 'manageacademicstatus'] as $cap) {
+                assign_capability('local/grupomakro_core:' . $cap, CAP_ALLOW, $rolapi, $sysctx->id, true);
+            }
+            $sysctx->mark_dirty();
+        }
+        upgrade_plugin_savepoint(true, 20261210240, 'local', 'grupomakro_core');
+    }
+
+    // 20261210250 - Aula: tareas y evaluaciones automaticas por grupo (tabla gmk_aula_plan, tarea programada
+    // aula_plan_grupos y 3 WS local_grupomakro_aula_plan_*). No crea nada aqui: lo hace la tarea programada.
+    if ($oldversion < 20261210250) {
+        if (!$dbman->table_exists('gmk_aula_plan')) {
+            $dbman->install_one_table_from_xmldb_file($CFG->dirroot . '/local/grupomakro_core/db/install.xml', 'gmk_aula_plan');
+        }
+        upgrade_plugin_savepoint(true, 20261210250, 'local', 'grupomakro_core');
+    }
+
+    // 20261210310 - Aula: WS local_grupomakro_aula_grabacion_vista (asistencia por ver la clase grabada). Sin tablas.
+    if ($oldversion < 20261210310) {
+        upgrade_plugin_savepoint(true, 20261210310, 'local', 'grupomakro_core');
+    }
+
+    // 20261210340 - Diplomas (Ramiro, 29-dic-2026): WS academico_diploma_emitir y academico_diploma_pdf, numeracion con candado e
+    // indice unico en diploma_number. Si ya hubiera numeros repetidos no se crea el indice y se listan: ningun diploma se toca.
+    if ($oldversion < 20261210340) {
+        $reps = $DB->get_fieldset_sql("SELECT diploma_number FROM {gmk_diploma_generation} GROUP BY diploma_number HAVING COUNT(*) > 1");
+        $table = new xmldb_table('gmk_diploma_generation');
+        $index = new xmldb_index('diploma_number_uix', XMLDB_INDEX_UNIQUE, ['diploma_number']);
+        if ($reps) {
+            mtrace('  diplomas con numero repetido, sin indice unico: ' . implode(', ', $reps));
+        } else if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+        upgrade_plugin_savepoint(true, 20261210340, 'local', 'grupomakro_core');
+    }
+
     return true;
 }

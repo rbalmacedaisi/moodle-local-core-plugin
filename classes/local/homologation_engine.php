@@ -50,9 +50,10 @@ class homologation_engine {
      * Compute the pending homologations for a set of rules.
      *
      * @param array $rules Each: [origin_planid, origin_courseid, dest_planid, dest_courseid, homologation_type]
+     * @param array|null $onlyusers Limit each rule to these students: ['origin_courseid-dest_courseid' => [userid => true]]
      * @return array ['rows' => [...], 'summary' => [...]]
      */
-    public static function compute_pending(array $rules): array {
+    public static function compute_pending(array $rules, ?array $onlyusers = null): array {
         global $DB;
 
         $rules = self::normalize_rules($rules);
@@ -91,6 +92,9 @@ class homologation_engine {
         $pensumCache = [];
         foreach ($rules as $r) {
             $students = $studentsByPair[$r['origin_planid'] . '-' . $r['dest_planid']];
+            if ($onlyusers !== null) {
+                $students = array_intersect_key($students, $onlyusers[$r['origin_courseid'] . '-' . $r['dest_courseid']] ?? []);
+            }
             $summary['students_scanned'] += count($students);
             foreach ($students as $u) {
                 $origin = self::pensum_grades($pensumCache, (int)$u->id, $r['origin_planid']);
@@ -188,20 +192,22 @@ class homologation_engine {
      * Apply the pending homologations for the given rules.
      *
      * @param array $rules
+     * @param array|null $onlyusers See compute_pending().
+     * @param string $source Signature left in the observation.
      * @return array ['applied' => int, 'errors' => int, 'results' => [...], 'summary' => [...]]
      */
-    public static function apply(array $rules): array {
+    public static function apply(array $rules, ?array $onlyusers = null, string $source = 'Gestor de homologaciones.'): array {
         \core_php_time_limit::raise();
         raise_memory_limit(MEMORY_EXTRA);
 
-        $preview = self::compute_pending($rules);
+        $preview = self::compute_pending($rules, $onlyusers);
         $results = [];
         $applied = 0;
         $errors  = 0;
 
         foreach ($preview['rows'] as $row) {
             $obs = 'Homologación desde ' . $row['origin_coursename']
-                 . ' (nota ' . number_format((float)$row['origin_grade'], 2) . '). Gestor de homologaciones.';
+                 . ' (nota ' . number_format((float)$row['origin_grade'], 2) . '). ' . $source;
             try {
                 $res = \local_grupomakro_core\external\student\homologate_course_grade::execute(
                     (int)$row['userid'],
@@ -246,6 +252,58 @@ class homologation_engine {
             'results' => $results,
             'summary' => $preview['summary'],
         ];
+    }
+
+    /**
+     * Homologación automática (Ramiro, 29-dic-2026): aplica las reglas activas apenas se aprueba la asignatura de origen,
+     * sin que nadie abra el Gestor. Si alguien la revirtió, no la vuelve a poner: queda a mano. Primero descarta por SQL a
+     * quien no puede tener nada pendiente; la nota y la decisión salen del mismo motor que el Gestor. No toca a quien está
+     * cursando la de origen ni la de destino.
+     *
+     * @return array Same shape as apply().
+     */
+    public static function apply_automatic(): array {
+        $rules = array_values(array_filter(self::load_active_rules(), function($r) {
+            return $r['origin_planid'] !== $r['dest_planid'];
+        }));
+        $candidates = self::candidates($rules);
+        $rules = array_values(array_filter($rules, function($r) use ($candidates) {
+            return !empty($candidates[$r['origin_courseid'] . '-' . $r['dest_courseid']]);
+        }));
+        if (empty($rules)) {
+            return ['applied' => 0, 'errors' => 0, 'results' => [], 'summary' => self::empty_summary()];
+        }
+        return self::apply($rules, $candidates, 'Homologación automática.');
+    }
+
+    /**
+     * Students whose origin course is finished (3, 4 or 5: the snapshot may say failed with an approved resolved grade)
+     * and whose destination course is neither approved, homologated nor being taken.
+     *
+     * @return array ['origin_courseid-dest_courseid' => [userid => true]]
+     */
+    private static function candidates(array $rules): array {
+        global $DB;
+        $out = [];
+        foreach ($rules as $r) {
+            $ids = $DB->get_fieldset_sql(
+                "SELECT DISTINCT o.userid
+                   FROM {gmk_course_progre} o
+              LEFT JOIN {gmk_course_progre} d ON d.userid = o.userid AND d.courseid = :dc AND d.learningplanid = :dp
+                  WHERE o.courseid = :oc AND o.learningplanid = :op AND o.status IN (3, 4, 5)
+                    AND (d.id IS NULL OR (d.status NOT IN (2, 3, 4) AND COALESCE(d.homologation_type, '') = ''
+                         AND COALESCE(d.grade, 0) < :pass))
+                    AND NOT EXISTS (SELECT 1 FROM {gmk_homologation_audit} a
+                                     WHERE a.userid = o.userid AND a.corecourseid = :dc2 AND a.learningplanid = :dp2 AND a.action = 'revert')",
+                ['dc' => $r['dest_courseid'], 'dp' => $r['dest_planid'], 'oc' => $r['origin_courseid'], 'op' => $r['origin_planid'],
+                 'pass' => self::PASS_GRADE, 'dc2' => $r['dest_courseid'], 'dp2' => $r['dest_planid']]
+            );
+            $key = $r['origin_courseid'] . '-' . $r['dest_courseid'];
+            foreach ($ids as $id) {
+                $out[$key][(int)$id] = true;
+            }
+        }
+        return $out;
     }
 
     /**
