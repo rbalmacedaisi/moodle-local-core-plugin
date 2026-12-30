@@ -716,7 +716,7 @@ class student_timeline extends external_api {
         if (empty($baseurl)) {
             $baseurl = 'https://lms.isi.edu.pa:4000';
         }
-        $params = http_build_query(['lp_name' => $career_name, 'intake_period' => $intake_period]);
+        $params = http_build_query(['lp_name' => $career_name, 'intake_period' => $intake_period], '', '&'); // Moodle pone arg_separator.output=&amp; y Express perdía el segundo parámetro (400)
         $url = rtrim($baseurl, '/') . '/api/odoo/students/career-funnel?' . $params;
 
         $ch = curl_init($url);

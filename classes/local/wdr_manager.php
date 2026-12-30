@@ -505,7 +505,7 @@ class wdr_manager {
     public static function call_odoo_proxy(string $method, string $path, array $query = [], array $payload = []): array {
         $url = self::odoo_proxy_url() . $path;
         if (!empty($query)) {
-            $url .= '?' . http_build_query($query);
+            $url .= '?' . http_build_query($query, '', '&'); // no &amp; (arg_separator.output de Moodle)
         }
         $headers = ['Content-Type: application/json', 'Accept: application/json'];
         $apiKey = self::odoo_proxy_api_key();
