@@ -977,4 +977,40 @@ final class aula_flujo_test extends \advanced_testcase {
         $this->expectException(\required_capability_exception::class);
         \local_grupomakro_core\external\aula\api::mis_grupos($this->al2->id, 'docente');
     }
+
+    /** Ramiro, 2-ene-2027: Académico califica y completa un módulo sin docente, y le asigna uno sin tocar fechas. */
+    public function test_modulo_sin_docente_lo_resuelve_academico(): void {
+        global $DB;
+        $cid = (int)$this->clase->id;
+        $doc = $this->a($this->doc);
+        $acad = new actor((int)get_admin()->id, 'academico');
+        $al = (int)$this->al1->id;
+        $cmid = tarea::crear($doc, $cid, 'Módulo', $this->hoy(3))['cmid'];
+        tarea::entregar($this->a($this->al1), $cid, $cmid, str_repeat('palabra ', 90));
+        $this->falla(fn() => tarea::calificar($acad, $cid, $cmid, $al, 80), 'no_es_tuyo');
+
+        $DB->update_record('gmk_class', (object)['id' => $cid, 'is_module' => 1, 'instructorid' => 0, 'enddate' => 0]);
+        groups_remove_member((int)$this->clase->groupid, (int)$this->doc->id);
+        $DB->insert_record('gmk_module_enrollment', (object)['classid' => $cid, 'userid' => $al, 'enrolldate' => time(), 'duedate' => time() + DAYSECS,
+            'status' => 'active', 'timecreated' => time(), 'timemodified' => time(), 'usermodified' => 2]);
+        $this->falla(fn() => tarea::calificar(new actor((int)get_admin()->id, 'registros'), $cid, $cmid, $al, 80), 'no_es_tuyo');
+        $r = module_grading::completar($cid, $al);
+        $this->assertFalse($r['ok'], 'con la entrega sin nota no se completa');
+        $this->assertEquals(80, tarea::calificar($acad, $cid, $cmid, $al, 80)['nota']);
+
+        $r = module_grading::asignar_docente($cid, (int)$this->doc->id);
+        $this->assertTrue($r['ok'], $r['mensaje']);
+        $c = $DB->get_record('gmk_class', ['id' => $cid]);
+        $this->assertEquals([(int)$this->doc->id, 0], [(int)$c->instructorid, (int)$c->enddate]);
+        $this->assertTrue(groups_is_member((int)$c->groupid, (int)$this->doc->id));
+        $this->assertFalse(module_grading::asignar_docente($cid, $al)['ok'], 'un estudiante del módulo no es su docente');
+
+        $r = module_grading::completar($cid, $al);
+        $this->assertTrue($r['ok'], $r['mensaje']);
+        $this->assertEquals(80, $r['nota']);
+        $this->assertSame('completed', $DB->get_field('gmk_module_enrollment', 'status', ['classid' => $cid, 'userid' => $al]));
+        $this->assertEquals(1, $DB->get_field('gmk_class', 'closed', ['id' => $cid]));
+        $this->assertFalse(module_grading::asignar_docente($cid, 0)['ok'], 'cerrado: no se cambia');
+        $this->resetDebugging();
+    }
 }

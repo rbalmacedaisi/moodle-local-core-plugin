@@ -468,7 +468,8 @@ class local_grupomakro_core_observer
         $sectionid = $cm->section;
         
         $class = $DB->get_record('gmk_class', ['coursesectionid' => $sectionid]);
-        if (!$class) return;
+        // Un módulo suele no tener docente: no hay a quién avisar (lo ve Académico en «Alertas y cumplimiento»).
+        if (!$class || empty($class->instructorid)) return;
         
         $instructor = $DB->get_record('user', ['id' => $class->instructorid], '*', MUST_EXIST);
         $student = $DB->get_record('user', ['id' => $eventdata['userid']], '*', MUST_EXIST);

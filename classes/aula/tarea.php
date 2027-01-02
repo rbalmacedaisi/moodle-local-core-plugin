@@ -335,12 +335,20 @@ class tarea {
         });
     }
 
-    /** Solo el docente del grupo califica 0–100 una entrega hecha. */
+    /**
+     * El docente del grupo califica 0–100 una entrega hecha. En un módulo (estudio independiente, suele no llevar docente)
+     * también califica Académico (Ramiro, 2-ene-2027), menos la práctica, que se cierra con sus requisitos en Práctica profesional.
+     */
     public static function calificar(actor $a, int $classid, int $cmid, int $userid, $nota, string $comentario = ''): array {
         global $DB;
         $clase = base::clase($classid);
         if (!base::es_docente($clase, $a->userid)) {
-            throw new regla_exception('no_es_tuyo', 'Solo el docente del grupo califica esta entrega');
+            if ($a->rol !== 'academico' || empty($clase->is_module)) {
+                throw new regla_exception('no_es_tuyo', 'Solo el docente del grupo califica esta entrega');
+            }
+            if (\local_grupomakro_core\module_grading::is_practice_course((int)$clase->corecourseid)) {
+                throw new regla_exception('practica', 'La práctica se califica y se cierra en Práctica profesional');
+            }
         }
         if (!base::es_alumno($clase, $userid)) {
             throw new regla_exception('alumno', 'Ese alumno no es del grupo');

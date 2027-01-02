@@ -300,3 +300,4 @@ $plugin->version   = 20261210320;         // Aula (28-dic, provisional: H0 asign
 $plugin->version   = 20261210340;         // Diplomas (29-dic, provisional: H0 asigna el numero al unir): WS academico_diploma_emitir y academico_diploma_pdf, consecutivo con candado y numero unico.
 $plugin->version   = 20261210350;         // Diplomas (29-dic, provisional: H0 asigna el numero al unir): WS academico_diploma_emitir y academico_diploma_pdf, consecutivo con candado y numero unico.
 $plugin->version   = 20261210360;         // Ronda combinada (30-dic): homologacion automatica Buceo->Soldadura (tarea cada 30 min), linea de tiempo con numeros reales y diploma=graduado, tablero dentro de la carrera con la propuesta completa.
+$plugin->version   = 20261210370;         // Modulos por calificar (2-ene-2027, provisional: H0 asigna el numero al unir): Academico califica entregas de modulos; WS academico_modulo_completar y academico_modulo_docente.

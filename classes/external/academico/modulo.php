@@ -219,4 +219,40 @@ class modulo extends external_api {
     public static function quitar_returns() {
         return self::retorno();
     }
+
+    // ---- 7. Completar con la nota que ya tiene (Ramiro, 2-ene-2027) ---------------------------------------------
+    public static function completar_parameters() {
+        return new external_function_parameters([
+            'userid' => new external_value(PARAM_INT, 'Alumno'),
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id del módulo'),
+        ]);
+    }
+
+    public static function completar($userid, $classid) {
+        $p = self::validate_parameters(self::completar_parameters(), compact('userid', 'classid'));
+        self::exigir();
+        return \local_grupomakro_core\module_grading::completar($p['classid'], $p['userid']);
+    }
+
+    public static function completar_returns() {
+        return self::retorno(['nota' => new external_value(PARAM_FLOAT, 'Nota con la que quedó, 0 si no se completó')]);
+    }
+
+    // ---- 8. Docente del modulo ----------------------------------------------------------------------------------
+    public static function docente_parameters() {
+        return new external_function_parameters([
+            'classid' => new external_value(PARAM_INT, 'gmk_class.id del módulo'),
+            'docid' => new external_value(PARAM_INT, 'Usuario del docente; 0 = sin docente'),
+        ]);
+    }
+
+    public static function docente($classid, $docid) {
+        $p = self::validate_parameters(self::docente_parameters(), compact('classid', 'docid'));
+        self::exigir();
+        return \local_grupomakro_core\module_grading::asignar_docente($p['classid'], $p['docid']);
+    }
+
+    public static function docente_returns() {
+        return self::retorno();
+    }
 }

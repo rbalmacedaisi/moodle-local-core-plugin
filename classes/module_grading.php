@@ -541,6 +541,138 @@ class module_grading {
         return ['saved' => $saved, 'summary' => self::summarize($states), 'activities' => $states];
     }
 
+    /**
+     * Completa la inscripción de un estudiante con la nota que ya tiene, como «Completar» en Gestión de Módulos
+     * (ajax.php, update_module_enrollment): cierra su inscripción, cierra la clase si ya no queda nadie activo y deja
+     * nota y estado en gmk_course_progre. Con una entrega sin calificar o sin nota no completa nada.
+     *
+     * @return array ['ok' => bool, 'mensaje' => string, 'nota' => float]
+     */
+    public static function completar(int $classid, int $userid): array {
+        global $CFG, $DB, $USER;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+        $no = fn(string $m) => ['ok' => false, 'mensaje' => $m, 'nota' => 0.0];
+
+        $class = $DB->get_record('gmk_class', ['id' => $classid, 'is_module' => 1]);
+        $e = $class ? $DB->get_record('gmk_module_enrollment', ['classid' => $classid, 'userid' => $userid],
+            '*', IGNORE_MULTIPLE) : false;
+        if (!$e) {
+            return $no('El estudiante no está en ese módulo');
+        }
+        if ($e->status === 'completed') {
+            return $no('El módulo de este estudiante ya estaba completado');
+        }
+        if (self::is_practice_course((int)$class->corecourseid)) {
+            return $no('La práctica se cierra en Práctica profesional');
+        }
+        $nota = null;
+        $ultima = -1;
+        $anuladas = $DB->get_records_menu('gmk_aula_tarea', ['classid' => $classid, 'anulada' => 1], '', 'cmid, id');
+        foreach (self::get_items($class) as $it) {
+            if (isset($anuladas[(int)$it->cmid])) {
+                continue; // Anulada: ni se califica ni cuenta.
+            }
+            $st = self::item_state($it, $userid);
+            if ($st['needsgrading']) {
+                return $no('Falta calificar «' . $st['name'] . '»');
+            }
+            // Con varias actividades vale la calificada más recientemente, igual que en Gestión de Módulos.
+            if ($st['grade'] !== null && $st['gradedat'] >= $ultima) {
+                $ultima = $st['gradedat'];
+                $nota = (float)$st['grade'];
+            }
+        }
+        if ($nota === null) {
+            return $no('El estudiante todavía no tiene nota en este módulo');
+        }
+
+        $now = time();
+        $tx = $DB->start_delegated_transaction();
+        $DB->update_record('gmk_module_enrollment', (object)['id' => $e->id, 'status' => 'completed',
+            'usermodified' => (int)$USER->id, 'timemodified' => $now]);
+        if (empty($class->closed)
+                && !$DB->record_exists('gmk_module_enrollment', ['classid' => $classid, 'status' => 'active'])) {
+            $DB->set_field('gmk_class', 'closed', 1, ['id' => $classid]);
+        }
+        $progre = $DB->get_record('gmk_course_progre', ['userid' => $userid, 'classid' => $classid], 'id', IGNORE_MULTIPLE);
+        if (!$progre) {
+            // La fila de su plan (primero el activo); las de plan 0 son huérfanas y no reciben la nota.
+            $rows = $DB->get_records_sql(
+                "SELECT p.id
+                   FROM {gmk_course_progre} p
+              LEFT JOIN {local_learning_users} lu ON lu.userid = p.userid AND lu.learningplanid = p.learningplanid
+                                                 AND lu.status = 'activo'
+                  WHERE p.userid = :uid AND p.courseid = :cid AND p.learningplanid > 0
+               ORDER BY CASE WHEN lu.id IS NULL THEN 1 ELSE 0 END, p.id",
+                ['uid' => $userid, 'cid' => (int)$class->corecourseid], 0, 1);
+            $progre = reset($rows);
+        }
+        if ($progre) {
+            $DB->update_record('gmk_course_progre', (object)['id' => $progre->id,
+                'status' => gmk_classify_student_grade($nota, 0), 'grade' => $nota, 'progress' => 100, 'timemodified' => $now]);
+            $DB->delete_records_select('gmk_course_progre', 'userid = :u AND courseid = :c AND learningplanid = 0 AND id <> :id',
+                ['u' => $userid, 'c' => (int)$class->corecourseid, 'id' => $progre->id]);
+        }
+        $tx->allow_commit();
+        return ['ok' => true, 'mensaje' => '', 'nota' => $nota];
+    }
+
+    /**
+     * Asigna (o quita, con 0) el docente de un módulo. No usa update_class: un módulo no tiene horario ni fecha de fin, y esa
+     * función los recalcula y manda a rehacer las actividades de la clase.
+     *
+     * @return array ['ok' => bool, 'mensaje' => string]
+     */
+    public static function asignar_docente(int $classid, int $docid): array {
+        global $CFG, $DB, $USER;
+        require_once($CFG->dirroot . '/local/grupomakro_core/locallib.php');
+        require_once($CFG->dirroot . '/group/lib.php');
+        $no = fn(string $m) => ['ok' => false, 'mensaje' => $m];
+
+        $class = $DB->get_record('gmk_class', ['id' => $classid, 'is_module' => 1]);
+        if (!$class) {
+            return $no('Ese grupo no es un módulo');
+        }
+        if (!empty($class->closed)) {
+            return $no('El módulo ya cerró: su docente no se cambia');
+        }
+        $antes = (int)$class->instructorid;
+        if ($antes === $docid) {
+            return ['ok' => true, 'mensaje' => ''];
+        }
+        if ($docid > 0) {
+            if (!$DB->record_exists('user', ['id' => $docid, 'deleted' => 0, 'suspended' => 0])) {
+                return $no('Ese docente no tiene un usuario activo en Moodle');
+            }
+            if ($DB->record_exists('gmk_module_enrollment', ['classid' => $classid, 'userid' => $docid])) {
+                return $no('Esa persona es estudiante de este módulo');
+            }
+            $plugin = enrol_get_plugin('manual');
+            $instancia = $DB->get_record('enrol', ['courseid' => (int)$class->corecourseid, 'enrol' => 'manual',
+                'status' => ENROL_INSTANCE_ENABLED], '*', IGNORE_MULTIPLE);
+            $rol = (int)$DB->get_field('role', 'id', ['shortname' => 'editingteacher']);
+            if (!$plugin || !$instancia || !$rol) {
+                return $no('La asignatura no permite inscribir docentes en Moodle: avisa a TI');
+            }
+            $plugin->enrol_user($instancia, $docid, $rol);
+        }
+        $cambio = ['id' => $classid, 'instructorid' => $docid, 'usermodified' => (int)$USER->id, 'timemodified' => time()];
+        $apoyo = (int)($class->supportinstructorid ?? 0);
+        if ($docid > 0 && $apoyo === $docid) {
+            $cambio['supportinstructorid'] = null;
+        }
+        $DB->update_record('gmk_class', (object)$cambio);
+        if ((int)$class->groupid > 0) {
+            if ($antes > 0 && $antes !== $apoyo) {
+                groups_remove_member((int)$class->groupid, $antes);
+            }
+            if ($docid > 0) {
+                groups_add_member((int)$class->groupid, $docid);
+            }
+        }
+        return ['ok' => true, 'mensaje' => ''];
+    }
+
     // ── Informe de evaluación de la práctica profesional ─────────────────────
     // Lo sube Académica (no el estudiante) al calificar. Se guarda en el
     // almacenamiento de archivos de Moodle, contexto de sistema, componente
